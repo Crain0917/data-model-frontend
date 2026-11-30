@@ -809,8 +809,28 @@ html[data-theme='dark'] .type-tag--DM8 {
 .palette-row {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
   min-height: 28px;
+  min-width: 0;
+}
+.palette-row-left {
+  /* 左组吸收剩余宽度并在组内换行；至少留出标题 + 一行算子的宽度。 */
+  flex: 1 1 0;
+  min-width: 340px;
+  display: flex;
+  justify-content: flex-start;
+}
+.palette-row-right {
+  /* 空间不足时让右组内部换行，而不是把整组挤到下一行。 */
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: auto;
+  display: flex;
+  justify-content: flex-end;
+}
+.palette-row-right .palette-group {
+  flex: 0 1 auto;
   min-width: 0;
 }
 .palette-group {
@@ -818,6 +838,14 @@ html[data-theme='dark'] .type-tag--DM8 {
   align-items: flex-start;
   gap: 8px;
   min-width: 0;
+}
+.palette-row-left .palette-group {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* 右侧组：标题在最右，算子从右往左排；算子自身仍为「图标 + 文字」。 */
+.palette-group.reverse {
+  flex-direction: row-reverse;
 }
 .palette-group-head {
   margin-top: 1px;
@@ -828,9 +856,9 @@ html[data-theme='dark'] .type-tag--DM8 {
   align-items: center;
   gap: 6px;
   height: 24px;
-  padding: 0 8px;
-  border: 1px solid color-mix(in srgb, var(--color-primary) 55%, transparent);
-  background: linear-gradient(135deg, var(--color-primary-strong) 0%, var(--color-primary) 58%, color-mix(in srgb, var(--color-primary) 70%, var(--color-middle)) 100%);
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, #6d68b4 42%, transparent);
+  background: linear-gradient(135deg, #5d68b0 0%, #6b64ae 58%, #7b6ab3 100%);
   color: #fff;
   border-radius: 7px;
   font-size: 12px;
@@ -839,41 +867,49 @@ html[data-theme='dark'] .type-tag--DM8 {
   white-space: nowrap;
   text-align: left;
   user-select: none;
-  box-shadow: 0 2px 6px color-mix(in srgb, var(--color-primary) 30%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  box-shadow: 0 2px 6px rgba(86, 79, 158, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
 html[data-theme='dark'] .palette-group-head {
-  background: linear-gradient(135deg, #3b57ee 0%, #5b4bd6 58%, #6d28d9 100%);
-  border-color: rgba(154, 169, 255, 0.45);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  background: linear-gradient(135deg, #4c5596 0%, #5a519c 58%, #6756a0 100%);
+  border-color: rgba(154, 160, 220, 0.38);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
-.palette-group-count {
+/* 方向指示胶囊：左组 →、右组 ←，替代原来的数量数字。 */
+.palette-group-dir {
   margin-left: auto;
-  min-width: 16px;
-  height: 15px;
-  padding: 0 4px;
+  width: 19px;
+  height: 14px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
   color: #fff;
-  font-size: 9.5px;
-  font-weight: 600;
+  font-size: 9px;
   line-height: 1;
+}
+.palette-group-dir .anticon {
+  font-size: 9px;
+}
+/* 右侧组标题：箭头移到标题左侧，仍朝组内算子方向。 */
+.palette-group.reverse .palette-group-head {
+  flex-direction: row-reverse;
+}
+.palette-group.reverse .palette-group-dir {
+  margin-left: 0;
+  margin-right: auto;
 }
 .palette-group-items {
   display: flex;
   align-items: center;
-  gap: 2px;
+  flex-wrap: wrap;
+  gap: 1px 2px;
   min-width: 0;
+  flex: 1 1 auto;
 }
-/* 窄屏时组内换行，避免整条节点库出现很长的横向滚动。 */
-@media (max-width: 1550px) {
-  .palette-group-items {
-    flex-wrap: wrap;
-    row-gap: 1px;
-    max-width: 100%;
-  }
+.palette-group.reverse .palette-group-items {
+  flex-direction: row-reverse;
 }
 .palette-item {
   display: flex;
@@ -2267,4 +2303,317 @@ html[data-theme='dark'] .config-modal-inner .form-section:nth-of-type(6n) .secti
     justify-content: center;
     padding-bottom: 12px;
   }
+}
+
+/* ---------- canvas node export action ---------- */
+.node-export {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: 8;
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(31, 35, 51, 0.14);
+  opacity: 0;
+  transform: translateY(2px);
+  transition: opacity 0.15s ease, transform 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.flow-node:hover .node-export,
+.flow-node.is-selected .node-export,
+.node-export:focus-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+.node-export:hover {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+}
+html[data-theme='dark'] .node-export {
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+}
+
+/* ---------- export format modal ---------- */
+.export-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.export-modal-meta {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--bg-subtle);
+  border-radius: 10px;
+  font-size: 12.5px;
+}
+.export-modal-meta > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.export-modal-meta span {
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+}
+.export-modal-meta b {
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.export-modal-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.export-format-group {
+  display: flex !important;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+.export-format-item {
+  display: flex !important;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  margin: 0 !important;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.export-format-item:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-subtle);
+}
+.export-format-item.ant-radio-wrapper-checked {
+  border-color: var(--color-primary);
+  background: var(--color-primary-softer);
+}
+.export-format-item > span:last-child {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.export-format-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.export-format-desc {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* ---------- downloads page ---------- */
+.dl-card {
+  padding: 14px 16px;
+}
+.dl-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+}
+.dl-polling {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--info);
+}
+.dl-id {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.dl-id-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 0;
+}
+.dl-id-cell .mono {
+  font-size: 12px;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dl-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--color-primary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dl-link:hover {
+  text-decoration: underline;
+}
+.dl-node {
+  display: block;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+.dl-shard {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.dl-time {
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.dl-muted {
+  color: var(--text-tertiary);
+}
+.dl-time-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.dl-expired {
+  height: 18px;
+  font-size: 10.5px;
+  padding: 0 7px;
+}
+.dl-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.dl-btn-wrap {
+  display: inline-flex;
+}
+.dl-crc-fail {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--danger);
+  font-size: 11.5px;
+}
+.dl-crc-ok {
+  color: var(--success);
+  font-size: 12px;
+}
+.dl-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.dl-preparing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 36px 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.dl-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.dl-progress-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 12.5px;
+}
+.dl-progress-overall {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dl-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.dl-file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 320px;
+  overflow: auto;
+  padding-right: 2px;
+}
+.dl-file-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+}
+.dl-file-icon {
+  width: 20px;
+  display: grid;
+  place-items: center;
+  padding-top: 1px;
+}
+.dl-file-main {
+  flex: 1;
+  min-width: 0;
+}
+.dl-file-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+.dl-file-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dl-file-size {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.dl-file-error {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--danger);
 }

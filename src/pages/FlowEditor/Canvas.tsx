@@ -13,15 +13,24 @@ import {
   type NodeChange,
   type NodeTypes,
 } from '@xyflow/react';
-import { App } from 'antd';
-import { DeleteOutlined, ThunderboltFilled } from '@ant-design/icons';
+import { App, Button, Modal, Radio } from 'antd';
+import { CloudDownloadOutlined, DeleteOutlined, ThunderboltFilled } from '@ant-design/icons';
+import { useNavigate } from 'react-router-dom';
 import type { FlowEdge, FlowNode, FlowNodeKind } from '../../types';
 import { NODE_META } from '../../utils/nodeMeta';
 import { createNode } from '../../utils/dagUtils';
 import { getHelperLines } from '../../utils/helperLines';
 import { nodeWarning, validateConnection } from '../../utils/validation';
 import { listColumns } from '../../api/datasource';
+import {
+  EXPORT_FORMATS,
+  createExportTask,
+  getExportEligibility,
+  type ExportEligibility,
+  type ExportFormat,
+} from '../../api/export';
 import { useFlowStore } from './store';
+import { ExportActionProvider } from './ExportContext';
 import SourceNode from './nodes/SourceNode';
 import TransformNode from './nodes/TransformNode';
 import SinkNode from './nodes/SinkNode';
@@ -82,7 +91,8 @@ function HelperLinesRenderer({ horizontal, vertical }: HelperLineState) {
 }
 
 function CanvasInner({ flowId, nodes, edges, fitSignal = 0 }: Props) {
-  const { message } = App.useApp();
+  const { message, notification } = App.useApp();
+  const navigate = useNavigate();
   const { screenToFlowPosition, fitView } = useReactFlow();
   const onNodesChange = useFlowStore((s) => s.onNodesChange);
   const onEdgesChange = useFlowStore((s) => s.onEdgesChange);
@@ -101,6 +111,12 @@ function CanvasInner({ flowId, nodes, edges, fitSignal = 0 }: Props) {
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const [exportTarget, setExportTarget] = useState<{ nodeId: string; label: string } | null>(null);
+  const [exportEligibility, setExportEligibility] = useState<ExportEligibility | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('parquet');
+  const [exportChecking, setExportChecking] = useState(false);
+  const [exportSubmitting, setExportSubmitting] = useState(false);
 
   const clearHelperLines = useCallback(() => {
     if (helperLinesRef.current.horizontal !== undefined || helperLinesRef.current.vertical !== undefined) {
@@ -283,6 +299,75 @@ function CanvasInner({ flowId, nodes, edges, fitSignal = 0 }: Props) {
     message.success(`已添加 ${NODE_META[kind].label} 节点`);
   };
 
+  const requestExport = useCallback(
+    async (nodeId: string) => {
+      if (exportChecking) return;
+      const node = nodesRef.current.find((n) => n.id === nodeId);
+      if (!node || node.data.kind === 'sink') return;
+      setExportChecking(true);
+      message.loading({ content: '正在检查导出资格…', key: 'export-eligibility', duration: 0 });
+      try {
+        const result = await getExportEligibility(flowId, nodeId);
+        if (!result.eligible) {
+          message.warning({
+            content: result.reason || '当前节点不可导出',
+            key: 'export-eligibility',
+            duration: 4,
+          });
+          return;
+        }
+        message.destroy('export-eligibility');
+        setExportTarget({ nodeId, label: node.data.label });
+        setExportEligibility(result);
+        setExportFormat('parquet');
+        setExportOpen(true);
+      } catch (e) {
+        message.error({
+          content: `导出资格检查失败：${(e as Error).message}`,
+          key: 'export-eligibility',
+          duration: 5,
+        });
+      } finally {
+        setExportChecking(false);
+      }
+    },
+    [exportChecking, flowId, message],
+  );
+
+  const submitExport = async () => {
+    if (!exportTarget || exportSubmitting) return;
+    setExportSubmitting(true);
+    const formatLabel = EXPORT_FORMATS.find((f) => f.value === exportFormat)?.label || exportFormat;
+    try {
+      await createExportTask(flowId, exportTarget.nodeId, exportFormat);
+      setExportOpen(false);
+      message.success('导出任务已提交');
+      notification.success({
+        key: 'export-submitted',
+        message: '导出任务已提交',
+        description: `「${exportTarget.label}」将以 ${formatLabel} 格式导出，完成后可在下载管理下载。`,
+        duration: 8,
+        actions: (
+          <Button
+            type="primary"
+            size="small"
+            icon={<CloudDownloadOutlined />}
+            onClick={() => {
+              notification.destroy('export-submitted');
+              navigate('/downloads');
+            }}
+          >
+            去下载管理
+          </Button>
+        ),
+      });
+    } catch (e) {
+      message.error((e as Error).message || '导出任务提交失败');
+    } finally {
+      setExportSubmitting(false);
+    }
+  };
+
   return (
     <div className="canvas-shell">
       <NodePalette onAdd={addAtCenter} />
@@ -297,6 +382,7 @@ function CanvasInner({ flowId, nodes, edges, fitSignal = 0 }: Props) {
       onDragLeave={() => setDragOver(false)}
       onDrop={handleDrop}
     >
+      <ExportActionProvider value={{ onExport: requestExport }}>
       <ReactFlow
         nodes={nodesWithWarnings}
         edges={displayEdges}
@@ -357,6 +443,7 @@ function CanvasInner({ flowId, nodes, edges, fitSignal = 0 }: Props) {
           />
         ) : null}
       </ReactFlow>
+      </ExportActionProvider>
 
       {dragOver ? (
         <div
@@ -457,6 +544,57 @@ function CanvasInner({ flowId, nodes, edges, fitSignal = 0 }: Props) {
           {ctrlActive ? 'Ctrl 吸附对齐已开启' : '按住 Ctrl 拖动节点可吸附对齐'}
         </span> · 滚轮缩放 · 框选多选 · Delete 删除 · {flowId ? `flow_${flowId}` : ''}
       </div>
+
+      <Modal
+        open={exportOpen}
+        title={`导出节点数据 · ${exportTarget?.label || ''}`}
+        width={520}
+        onCancel={() => {
+          if (!exportSubmitting) setExportOpen(false);
+        }}
+        maskClosable={false}
+        footer={
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <Button disabled={exportSubmitting} onClick={() => setExportOpen(false)}>
+              取消
+            </Button>
+            <Button type="primary" loading={exportSubmitting} onClick={() => void submitExport()}>
+              提交导出
+            </Button>
+          </div>
+        }
+      >
+        <div className="export-modal">
+          <div className="export-modal-meta">
+            <div>
+              <span>目标表</span>
+              <b className="mono" title={exportEligibility?.targetTable || undefined}>
+                {exportEligibility?.targetTable || '—'}
+              </b>
+            </div>
+            <div>
+              <span>最近执行</span>
+              <b>{exportEligibility?.lastRunStatus || '—'}</b>
+            </div>
+          </div>
+          <div className="export-modal-label">导出格式</div>
+          <Radio.Group
+            value={exportFormat}
+            onChange={(e) => setExportFormat(e.target.value as ExportFormat)}
+            className="export-format-group"
+          >
+            {EXPORT_FORMATS.map((f) => (
+              <Radio key={f.value} value={f.value} className="export-format-item">
+                <span className="export-format-label">{f.label}</span>
+                <span className="export-format-desc">{f.desc}</span>
+              </Radio>
+            ))}
+          </Radio.Group>
+          <div className="form-hint">
+            大数据量优先选择 parquet / orc，文件更小、下载更快；仅支持 Doris 整表导出。
+          </div>
+        </div>
+      </Modal>
       </div>
     </div>
   );

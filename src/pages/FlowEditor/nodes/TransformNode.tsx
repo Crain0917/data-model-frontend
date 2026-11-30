@@ -3,8 +3,9 @@ import { WarningFilled } from '@ant-design/icons';
 import type { FlowNode } from '../../../types';
 import { NODE_META } from '../../../utils/nodeMeta';
 import RunBadge from './RunBadge';
+import NodeExportButton from './NodeExportButton';
 
-export default function TransformNode({ data, selected }: NodeProps<FlowNode>) {
+export default function TransformNode({ id, data, selected }: NodeProps<FlowNode>) {
   const meta = NODE_META[data.kind];
   const isJoin = data.kind === 'join';
   return (
@@ -47,6 +48,7 @@ export default function TransformNode({ data, selected }: NodeProps<FlowNode>) {
         </span>
       ) : null}
       <RunBadge status={data.runStatus} />
+      <NodeExportButton nodeId={id} />
     </div>
   );
 }

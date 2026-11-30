@@ -701,7 +701,7 @@ export default function LlmPanel({
             style={{ width: 104 }}
             onChange={(v) => patch({ batchRows: Number(v) || 1 })}
           />
-          <span className="form-hint">范围 1~200，手动填写</span>
+          <span className="form-hint">范围 1~200，手动填写；预览条数等于此数量</span>
         </div>
         <div className="form-hint" style={{ marginTop: 6, lineHeight: 1.8 }}>
           {promptMode === 'batch'
@@ -793,7 +793,7 @@ export default function LlmPanel({
       ) : null}
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
-        <Tooltip title="预览会真实调用模型，最多 20 行，可能产生费用">
+        <Tooltip title={`预览会真实调用模型，取「单次批量处理行数」条（当前 ${batch} 行），可能产生费用`}>
           <Button icon={<TableOutlined />} onClick={() => onPreviewData(outputFields(node, nodes, edges))}>
             预览数据（真实调用模型）
           </Button>

@@ -4,6 +4,7 @@ import {
   DatabaseOutlined,
   PartitionOutlined,
   HistoryOutlined,
+  CloudDownloadOutlined,
   MoonOutlined,
   SunOutlined,
   ThunderboltFilled,
@@ -16,6 +17,7 @@ const NAV = [
   { to: '/data-source', label: '数据源管理', icon: <DatabaseOutlined /> },
   { to: '/flow', label: '任务管理', icon: <PartitionOutlined /> },
   { to: '/logs', label: '任务日志', icon: <HistoryOutlined /> },
+  { to: '/downloads', label: '下载管理', icon: <CloudDownloadOutlined /> },
 ];
 
 export default function AppLayout() {

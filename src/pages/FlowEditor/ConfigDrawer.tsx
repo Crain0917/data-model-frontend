@@ -149,14 +149,20 @@ export default function ConfigDrawer({
   const onPreviewData = (fields: FieldDef[]) => {
     if (!node) return;
     const isLlm = node.data.kind === 'llm';
+    // 大模型预览条数 = 面板里的「单次批量处理行数」，与后端按该批次取数保持一致。
+    const rawBatch = Number((node.data.config as unknown as Record<string, unknown> | undefined)?.batchRows);
+    const llmBatch =
+      Number.isFinite(rawBatch) && rawBatch > 0 ? Math.max(1, Math.min(200, Math.round(rawBatch))) : 20;
     setPreview({
       open: true,
       fields,
       title: `${node.data.label} · 数据预览`,
       nodeId: node.id,
       dagJson: toDagJson(effectiveNodes, edges),
-      limit: isLlm ? 20 : 100,
-      notice: isLlm ? '本次预览真实调用模型，最多 20 行，按单次批量行数分批。' : undefined,
+      limit: isLlm ? llmBatch : 100,
+      notice: isLlm
+        ? `本次预览取 ${llmBatch} 行：预览条数等于面板中「单次批量处理行数」，会真实调用模型，可能产生费用。`
+        : undefined,
     });
   };
 

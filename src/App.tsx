@@ -4,6 +4,7 @@ import DataSourcePage from './pages/DataSource';
 import FlowListPage from './pages/FlowList';
 import FlowEditorPage from './pages/FlowEditor';
 import LogsPage from './pages/Logs';
+import DownloadsPage from './pages/Downloads';
 
 export default function App() {
   return (
@@ -14,6 +15,7 @@ export default function App() {
         <Route path="/flow" element={<FlowListPage />} />
         <Route path="/flow/:flowId/editor" element={<FlowEditorPage />} />
         <Route path="/logs" element={<LogsPage />} />
+        <Route path="/downloads" element={<DownloadsPage />} />
         <Route path="*" element={<Navigate to="/data-source" replace />} />
       </Route>
     </Routes>

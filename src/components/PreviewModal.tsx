@@ -13,7 +13,7 @@ interface PreviewModalProps {
   nodeId?: string;
   dagJson?: unknown;
   fallbackColumns?: ColumnInfo[];
-  /** 单次预览最多读取的行数，默认 100；大模型节点为 20。 */
+  /** 单次预览最多读取的行数，默认 100；大模型节点取「单次批量处理行数」（1~200）。 */
   limit?: number;
   /** 附加说明，例如大模型预览会真实调用模型。 */
   notice?: string;

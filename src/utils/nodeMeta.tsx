@@ -210,16 +210,18 @@ export interface PaletteGroup {
   key: string;
   label: string;
   kinds: FlowNodeKind[];
+  /** 算子排列方向：ltr 标题在左、算子向右展开；rtl 标题在最右、算子向左展开。 */
+  direction: 'ltr' | 'rtl';
 }
 
-/** 节点库四组固定顺序：第一行「关联聚合 + 数据输出」，见 需求-2026-11-27 §1。 */
+/** 节点库四组顺序，见 需求-2026-11-27 §1。 */
 export const NODE_GROUPS: PaletteGroup[] = [
-  { key: 'aggregate', label: '关联聚合', kinds: ['join', 'union', 'groupBy'] },
-  { key: 'output', label: '数据输出', kinds: ['sink'] },
+  { key: 'aggregate', label: '关联聚合', kinds: ['join', 'union', 'groupBy'], direction: 'ltr' },
   {
     key: 'pivot',
     label: '行列转换',
     kinds: ['columnsToRows', 'rowsToColumns', 'splitFields', 'splitFieldsToRows'],
+    direction: 'rtl',
   },
   {
     key: 'field',
@@ -236,11 +238,21 @@ export const NODE_GROUPS: PaletteGroup[] = [
       'sortRows',
       'llm',
     ],
+    direction: 'ltr',
   },
+  { key: 'output', label: '数据输出', kinds: ['sink'], direction: 'rtl' },
 ];
 
-/** 三行布局：第一行关联聚合 + 数据输出，第二行列转换，第三行字段处理。 */
-export const PALETTE_ROWS: string[][] = [['aggregate', 'output'], ['pivot'], ['field']];
+export interface PaletteRow {
+  left: string;
+  right?: string;
+}
+
+/** 两行方向布局：第一行「关联聚合 → | ← 行列转换」，第二行「字段处理 → | ← 数据输出」。 */
+export const PALETTE_ROWS: PaletteRow[] = [
+  { left: 'aggregate', right: 'pivot' },
+  { left: 'field', right: 'output' },
+];
 
 export const NODE_PALETTE: FlowNodeKind[] = NODE_GROUPS.flatMap((g) => g.kinds);
 
