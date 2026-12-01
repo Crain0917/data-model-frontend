@@ -1,0 +1,6 @@
+[2m18:41:57[22m [31m[1m[vite][22m[39m [31mhttp proxy error: /api/flow?page=1&size=200[39m
+Error: connect ECONNREFUSED 127.0.0.1:8080
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1938:16)
+[2m18:41:57[22m [31m[1m[vite][22m[39m [31mhttp proxy error: /api/flow?page=1&size=200[39m
+Error: connect ECONNREFUSED 127.0.0.1:8080
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1938:16)

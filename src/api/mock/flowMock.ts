@@ -569,8 +569,14 @@ export const flowMock = {
     if (!flow) return Promise.reject(new Error('任务不存在'));
     const node = flow.nodes.find((n) => n.id === nodeId);
     if (!node) return Promise.reject(new Error(`节点不存在：${nodeId}`));
-    const cfg = node.data.config as { fields?: Array<{ name: string; type: string }> };
-    const columns = (cfg.fields || []).map((f) => ({ name: f.name, type: f.type }));
+    const cfg = node.data.config as {
+      fields?: Array<{ name: string; type: string; comment?: string }>;
+    };
+    const columns = (cfg.fields || []).map((f) => ({
+      name: f.name,
+      type: f.type,
+      ...(f.comment ? { comment: f.comment } : {}),
+    }));
     const sampleColumns = columns.length ? columns : [{ name: 'mock_column', type: 'VARCHAR' }];
     const rowCount = Math.min(Math.max(limit, 1), 3);
     return delay({

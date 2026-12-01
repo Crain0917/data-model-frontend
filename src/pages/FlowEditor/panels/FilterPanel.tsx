@@ -4,6 +4,7 @@ import { CheckOutlined, HolderOutlined, MinusOutlined, TableOutlined } from '@an
 import type { FieldDef, FilterConfig } from '../../../types';
 import { findUpstream, outputFields } from '../../../utils/dagUtils';
 import { displayDorisType, typeTooltip } from '../../../utils/dorisType';
+import { fieldLabel } from '../../../utils/fieldLabel';
 import { NodeCommon, SectionTitle, WarningLine, useDragSort, type PanelProps } from './common';
 import ConditionEditor from './ConditionEditor';
 import SqlPreview from './SqlPreview';
@@ -135,8 +136,11 @@ export default function FilterPanel({
                 onChange={(e) => updateSelect(index, { keep: e.target.checked })}
               />
               <div style={{ minWidth: 0 }}>
-                <div className="f-name" title={row.field}>
-                  {row.field}
+                <div
+                  className="f-name"
+                  title={fieldLabel(upFields.find((field) => field.name === row.field) || { name: row.field })}
+                >
+                  {fieldLabel(upFields.find((field) => field.name === row.field) || { name: row.field })}
                 </div>
                 <div className="f-type" title={typeTooltip(row.type, displayDorisType(row.type))}>
                   {displayDorisType(row.type) || '—'}

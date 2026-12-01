@@ -29,6 +29,7 @@ import type {
 } from '../../../types';
 import { findUpstream, outputFields } from '../../../utils/dagUtils';
 import { displayDorisType, typeTooltip } from '../../../utils/dorisType';
+import { fieldLabel } from '../../../utils/fieldLabel';
 import { NodeCommon, SectionTitle, type PanelProps } from './common';
 import SqlPreview from './SqlPreview';
 
@@ -645,7 +646,12 @@ export default function SinkPanel(props: PanelProps) {
               {cfg.fieldMapping.map((m: SinkFieldMapping, i: number) => (
                 <div key={`${m.source}-${i}`}>
                   <div className="field-row" style={{ gridTemplateColumns: '1fr 1fr 92px' }}>
-                    <span className="f-name" title={m.source}>{m.source}</span>
+                    <span
+                      className="f-name"
+                      title={fieldLabel(upstreamFields.find((field) => field.name === m.source) || { name: m.source })}
+                    >
+                      {fieldLabel(upstreamFields.find((field) => field.name === m.source) || { name: m.source })}
+                    </span>
                     <Input
                       size="small"
                       value={m.target}

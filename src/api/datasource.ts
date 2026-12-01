@@ -25,9 +25,11 @@ type RawDataSource = Partial<DataSource> & {
 
 function normalizeDataSource(raw: RawDataSource): DataSource {
   const status = raw.lastTestStatus ?? raw.status;
+  const sameCluster = (raw as RawDataSource & { same_doris_cluster?: boolean }).same_doris_cluster;
   return {
     ...raw,
     dbName: raw.dbName || raw.defaultDb || '',
+    sameDorisCluster: Boolean(raw.sameDorisCluster ?? sameCluster),
     lastTestStatus:
       status && /^ok$/i.test(status) ? 'SUCCESS' : status && /^fail/i.test(status) ? 'FAILED' : status,
   } as DataSource;
@@ -95,9 +97,18 @@ export async function listColumns(id: number, table: string): Promise<ColumnInfo
     `/data-source/${id}/tables/${encodeURIComponent(table)}/columns`,
   )) as unknown as { list: RawColumn[] } | RawColumn[];
   const list = Array.isArray(res) ? res : res.list || [];
-  return list.map((raw) => ({
-    name: raw.name ?? raw.columnName ?? '',
-    type: raw.type ?? '',
-    ...(raw.sourceType ? { sourceType: String(raw.sourceType) } : {}),
-  }));
+  return list.map((raw) => {
+    const extra = raw as RawColumn & {
+      comment?: string;
+      columnComment?: string;
+      column_comment?: string;
+    };
+    const comment = extra.comment ?? extra.columnComment ?? extra.column_comment;
+    return {
+      name: raw.name ?? raw.columnName ?? '',
+      type: raw.type ?? '',
+      ...(raw.sourceType ? { sourceType: String(raw.sourceType) } : {}),
+      ...(comment ? { comment: String(comment) } : {}),
+    };
+  });
 }

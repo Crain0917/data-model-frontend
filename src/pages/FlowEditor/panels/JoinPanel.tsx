@@ -10,6 +10,7 @@ import {
 import type { FieldDef, JoinConfig } from '../../../types';
 import { outputFields } from '../../../utils/dagUtils';
 import { displayDorisType, typeTooltip } from '../../../utils/dorisType';
+import { fieldLabel } from '../../../utils/fieldLabel';
 import { DangerLine, NodeCommon, SectionTitle, WarningLine, fieldOptions, type PanelProps } from './common';
 import SqlPreview from './SqlPreview';
 
@@ -239,8 +240,19 @@ export default function JoinPanel({
               <span className={`chip ${proj.side === 'a' ? 'chip--info' : 'chip--warning'}`} style={{ height: 18, padding: '0 5px', fontSize: 10 }}>
                 {proj.side}
               </span>
-              <div className="f-name" title={proj.field}>
-                {proj.field}
+              <div
+                className="f-name"
+                title={fieldLabel(
+                  (proj.side === 'a' ? leftFields : rightFields).find((field) => field.name === proj.field) || {
+                    name: proj.field,
+                  },
+                )}
+              >
+                {fieldLabel(
+                  (proj.side === 'a' ? leftFields : rightFields).find((field) => field.name === proj.field) || {
+                    name: proj.field,
+                  },
+                )}
                 <span
                   className="f-type"
                   style={{ marginLeft: 4 }}

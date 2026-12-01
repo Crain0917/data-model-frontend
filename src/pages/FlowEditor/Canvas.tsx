@@ -22,6 +22,7 @@ import { createNode } from '../../utils/dagUtils';
 import { getHelperLines } from '../../utils/helperLines';
 import { nodeWarning, validateConnection } from '../../utils/validation';
 import { listColumns } from '../../api/datasource';
+import { getAssetTable } from '../../api/asset';
 import {
   EXPORT_FORMATS,
   createExportTask,
@@ -264,11 +265,53 @@ function CanvasInner({ flowId, nodes, edges, fitSignal = 0 }: Props) {
     const position = screenToFlowPosition({ x: event.clientX, y: event.clientY });
     const kind = event.dataTransfer.getData('application/x-flow-node') as FlowNodeKind;
     const tablePayload = event.dataTransfer.getData('application/x-flow-table');
-    if (!kind && !tablePayload) return;
+    const assetPayload = event.dataTransfer.getData('application/x-asset-table');
+    if (!kind && !tablePayload && !assetPayload) return;
     if (kind) {
       const node = createNode(kind, { x: position.x - 60, y: position.y - 60 });
       addNode(node);
       message.success(`已添加 ${NODE_META[kind].label} 节点`);
+      return;
+    }
+    if (assetPayload) {
+      try {
+        const payload = JSON.parse(assetPayload) as {
+          assetTableId: string;
+          displayName?: string;
+          dataSourceId?: number;
+          dataSourceName?: string;
+          dbName?: string | null;
+          tableName?: string;
+        };
+        const detail = await getAssetTable(payload.assetTableId);
+        const fields = detail.fields.map((field) => {
+          const comment = field.displayComment ?? field.comment ?? field.sourceComment ?? undefined;
+          return {
+            name: field.columnName,
+            type: field.columnType,
+            ...(field.sourceType ? { sourceType: field.sourceType } : {}),
+            ...(comment ? { comment } : {}),
+          };
+        });
+        const node = createNode(
+          'source',
+          { x: position.x - 48, y: position.y - 48 },
+          {
+            dataSourceId: detail.dataSourceId || payload.dataSourceId || null,
+            dataSourceName: detail.dataSourceName || payload.dataSourceName,
+            dbName: detail.dbName ?? payload.dbName ?? undefined,
+            tableName: detail.sourceTable || payload.tableName || '',
+            fields,
+          },
+          detail.displayName || payload.displayName || detail.sourceTable,
+        );
+        addNode(node);
+        message.success(
+          `已添加 Source 节点：${detail.displayName || detail.sourceTable}（执行使用源表 ${detail.sourceTable}）`,
+        );
+      } catch (e) {
+        message.error(`从数据资产创建 Source 节点失败：${(e as Error).message}`);
+      }
       return;
     }
     if (tablePayload) {
@@ -292,6 +335,7 @@ function CanvasInner({ flowId, nodes, edges, fitSignal = 0 }: Props) {
               name: c.name,
               type: c.type,
               ...(c.sourceType ? { sourceType: c.sourceType } : {}),
+              ...(c.comment ? { comment: c.comment } : {}),
             })),
           },
           payload.tableName,
@@ -481,18 +525,18 @@ function CanvasInner({ flowId, nodes, edges, fitSignal = 0 }: Props) {
       {nodes.length === 0 ? (
         <div className="canvas-empty">
           <div className="canvas-empty-card">
-            <h3>从左侧拖入数据表开始编排</h3>
+            <h3>从左侧拖入数据资产或数据源表开始编排</h3>
             <p style={{ fontSize: 12.5, color: 'var(--text-secondary)', margin: 0 }}>
               画布改动自动保存；节点配置修改后需在面板内手动保存。
             </p>
             <ol className="steps">
               <li>
                 <span className="step-num">1</span>
-                <span>选择左侧数据源，找到要处理的表。</span>
+                <span>在左侧切换「数据资产」或「数据源」，找到要处理的表。</span>
               </li>
               <li>
                 <span className="step-num">2</span>
-                <span>把表拖到画布，生成圆形 Source 节点。</span>
+                <span>把表拖到画布，生成圆形 Source 节点；资产表使用展示名，执行仍用源表名。</span>
               </li>
               <li>
                 <span className="step-num">3</span>

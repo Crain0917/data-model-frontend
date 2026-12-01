@@ -1,0 +1,177 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="AutoImportSettings">
+    <option name="autoReloadType" value="SELECTIVE" />
+  </component>
+  <component name="ChangeListManager">
+    <list default="true" id="90b1a855-900f-4e58-b751-ae1585dd24c4" name="Changes" comment="优化下载功能bug">
+      <change afterPath="$PROJECT_DIR$/src/api/asset.ts" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/api/mock/assetMock.ts" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/components/DataSourceTree.tsx" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/pages/Assets/AssetFieldDrawer.tsx" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/pages/Assets/index.tsx" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/pages/FlowEditor/SourceTreePanel.tsx" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/utils/fieldLabel.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/App.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/App.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/api/datasource.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/api/datasource.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/api/mock/datasourceMock.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/api/mock/datasourceMock.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/api/mock/flowMock.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/api/mock/flowMock.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/PreviewModal.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/PreviewModal.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/layouts/AppLayout.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/layouts/AppLayout.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/pages/FlowEditor/Canvas.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/pages/FlowEditor/Canvas.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/pages/FlowEditor/DataSourceColumn.tsx" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/pages/FlowEditor/TableColumn.tsx" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/pages/FlowEditor/index.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/pages/FlowEditor/index.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/pages/FlowEditor/nodes/SourceNode.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/pages/FlowEditor/nodes/SourceNode.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/pages/FlowEditor/panels/ConvertPanel.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/pages/FlowEditor/panels/ConvertPanel.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/pages/FlowEditor/panels/FilterPanel.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/pages/FlowEditor/panels/FilterPanel.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/pages/FlowEditor/panels/JoinPanel.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/pages/FlowEditor/panels/JoinPanel.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/pages/FlowEditor/panels/SinkPanel.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/pages/FlowEditor/panels/SinkPanel.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/pages/FlowEditor/panels/SourcePanel.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/pages/FlowEditor/panels/SourcePanel.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/pages/FlowEditor/panels/UnionPanel.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/pages/FlowEditor/panels/UnionPanel.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/pages/FlowEditor/panels/common.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/pages/FlowEditor/panels/common.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/styles/global.css" beforeDir="false" afterPath="$PROJECT_DIR$/src/styles/global.css" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/types/index.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/types/index.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/utils/dagJson.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/utils/dagJson.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/utils/dagUtils.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/utils/dagUtils.ts" afterDir="false" />
+    </list>
+    <option name="SHOW_DIALOG" value="false" />
+    <option name="HIGHLIGHT_CONFLICTS" value="true" />
+    <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
+    <option name="LAST_RESOLUTION" value="IGNORE" />
+  </component>
+  <component name="Git.Settings">
+    <option name="RECENT_BRANCH_BY_REPOSITORY">
+      <map>
+        <entry key="$PROJECT_DIR$" value="main" />
+      </map>
+    </option>
+    <option name="RECENT_GIT_ROOT_PATH" value="$PROJECT_DIR$" />
+  </component>
+  <component name="GitHubPullRequestSearchHistory">{
+  &quot;lastFilter&quot;: {
+    &quot;state&quot;: &quot;OPEN&quot;,
+    &quot;assignee&quot;: &quot;Crain0917&quot;
+  }
+}</component>
+  <component name="GithubPullRequestsUISettings">{
+  &quot;selectedUrlAndAccountId&quot;: {
+    &quot;url&quot;: &quot;https://github.com/Crain0917/data-model-frontend.git&quot;,
+    &quot;accountId&quot;: &quot;8686b3d9-6921-4137-bbac-85f6cd51f1e7&quot;
+  }
+}</component>
+  <component name="ProjectColorInfo">{
+  &quot;associatedIndex&quot;: 3
+}</component>
+  <component name="ProjectId" id="3MGLKXyUdXaErXr9H4rSAqyiQDF" />
+  <component name="ProjectViewState">
+    <option name="hideEmptyMiddlePackages" value="true" />
+    <option name="showLibraryContents" value="true" />
+  </component>
+  <component name="PropertiesComponent">{
+  &quot;keyToString&quot;: {
+    &quot;RunOnceActivity.ShowReadmeOnStart&quot;: &quot;true&quot;,
+    &quot;git-widget-placeholder&quot;: &quot;release/1.0&quot;,
+    &quot;kotlin-language-version-configured&quot;: &quot;true&quot;,
+    &quot;last_opened_file_path&quot;: &quot;D:/work/code/data-model-muse/data-model/data-model-frontend&quot;
+  }
+}</component>
+  <component name="SpellCheckerSettings" RuntimeDictionaries="0" Folders="0" CustomDictionaries="0" DefaultDictionary="application-level" UseSingleDictionary="true" transferred="true" />
+  <component name="TaskManager">
+    <task active="true" id="Default" summary="Default task">
+      <changelist id="90b1a855-900f-4e58-b751-ae1585dd24c4" name="Changes" comment="" />
+      <created>1794971894194</created>
+      <option name="number" value="Default" />
+      <option name="presentableId" value="Default" />
+      <updated>1794971894194</updated>
+    </task>
+    <task id="LOCAL-00001" summary="1.增加sink 2.增加cast转换 3.修复部分bug">
+      <option name="closed" value="true" />
+      <created>1794983267553</created>
+      <option name="number" value="00001" />
+      <option name="presentableId" value="LOCAL-00001" />
+      <option name="project" value="LOCAL" />
+      <updated>1794983267553</updated>
+    </task>
+    <task id="LOCAL-00002" summary="1.修改为react19 2.适配doris的公式计算格式">
+      <option name="closed" value="true" />
+      <created>1795397673131</created>
+      <option name="number" value="00002" />
+      <option name="presentableId" value="LOCAL-00002" />
+      <option name="project" value="LOCAL" />
+      <updated>1795397673131</updated>
+    </task>
+    <task id="LOCAL-00003" summary="1.增加数据手动排序 2.增加算子详情放大">
+      <option name="closed" value="true" />
+      <created>1795428587749</created>
+      <option name="number" value="00003" />
+      <option name="presentableId" value="LOCAL-00003" />
+      <option name="project" value="LOCAL" />
+      <updated>1795428587749</updated>
+    </task>
+    <task id="LOCAL-00004" summary="增加了替换缺失，排序算子">
+      <option name="closed" value="true" />
+      <created>1795514604198</created>
+      <option name="number" value="00004" />
+      <option name="presentableId" value="LOCAL-00004" />
+      <option name="project" value="LOCAL" />
+      <updated>1795514604198</updated>
+    </task>
+    <task id="LOCAL-00005" summary="增加 列转行  列转行  行去重 值映射算子">
+      <option name="closed" value="true" />
+      <created>1795597423442</created>
+      <option name="number" value="00005" />
+      <option name="presentableId" value="LOCAL-00005" />
+      <option name="project" value="LOCAL" />
+      <updated>1795597423442</updated>
+    </task>
+    <task id="LOCAL-00006" summary="修改bug">
+      <option name="closed" value="true" />
+      <created>1795753964368</created>
+      <option name="number" value="00006" />
+      <option name="presentableId" value="LOCAL-00006" />
+      <option name="project" value="LOCAL" />
+      <updated>1795753964368</updated>
+    </task>
+    <task id="LOCAL-00007" summary="增加下载功能">
+      <option name="closed" value="true" />
+      <created>1796011368250</created>
+      <option name="number" value="00007" />
+      <option name="presentableId" value="LOCAL-00007" />
+      <option name="project" value="LOCAL" />
+      <updated>1796011368250</updated>
+    </task>
+    <task id="LOCAL-00008" summary="优化下载功能bug">
+      <option name="closed" value="true" />
+      <created>1796087683313</created>
+      <option name="number" value="00008" />
+      <option name="presentableId" value="LOCAL-00008" />
+      <option name="project" value="LOCAL" />
+      <updated>1796087683313</updated>
+    </task>
+    <option name="localTasksCounter" value="9" />
+    <servers />
+  </component>
+  <component name="Vcs.Log.Tabs.Properties">
+    <option name="TAB_STATES">
+      <map>
+        <entry key="MAIN">
+          <value>
+            <State />
+          </value>
+        </entry>
+      </map>
+    </option>
+  </component>
+  <component name="VcsManagerConfiguration">
+    <MESSAGE value="1.增加sink 2.增加cast转换 3.修复部分bug" />
+    <MESSAGE value="1.修改为react19 2.适配doris的公式计算格式" />
+    <MESSAGE value="1.增加数据手动排序 2.增加算子详情放大" />
+    <MESSAGE value="增加了替换缺失，排序算子" />
+    <MESSAGE value="增加 列转行  列转行  行去重 值映射算子" />
+    <MESSAGE value="修改bug" />
+    <MESSAGE value="增加下载功能" />
+    <MESSAGE value="优化下载功能bug" />
+    <option name="LAST_COMMIT_MESSAGE" value="优化下载功能bug" />
+  </component>
+</project>

@@ -17,9 +17,8 @@ import {
   ThunderboltOutlined,
   WarningFilled,
 } from '@ant-design/icons';
-import type { DataSource, FlowDeleteResult, FlowRun, TableInfo } from '../../types';
-import { listDataSources } from '../../api/datasource';
-import { listColumns, listTables } from '../../api/datasource';
+import type { DataSource, FlowDeleteResult, FlowRun, SourceConfig, TableInfo } from '../../types';
+import { listColumns, listDataSources } from '../../api/datasource';
 import {
   duplicateFlow,
   getRun,
@@ -31,8 +30,7 @@ import {
 import { createNode } from '../../utils/dagUtils';
 import { dagWarnings } from '../../utils/validation';
 import { dirtyDraftIds, useFlowStore } from './store';
-import DataSourceColumn from './DataSourceColumn';
-import TableColumn from './TableColumn';
+import SourceTreePanel from './SourceTreePanel';
 import Canvas from './Canvas';
 import ConfigDrawer from './ConfigDrawer';
 import EditFlowModal from '../../components/EditFlowModal';
@@ -54,20 +52,15 @@ function durationText(ms?: number | null) {
   return `${(ms / 1000).toFixed(1)} s`;
 }
 
-const COLLAPSE_KEY = 'df.editor.collapsed';
-type CollapsedState = { ds: boolean; tables: boolean };
+const COLLAPSE_KEY = 'df.editor.sourceTreeCollapsed';
 
-function readCollapsed(): CollapsedState {
+function readCollapsed(): boolean {
   try {
-    const raw = localStorage.getItem(COLLAPSE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<CollapsedState>;
-      return { ds: Boolean(parsed.ds), tables: Boolean(parsed.tables) };
-    }
+    return localStorage.getItem(COLLAPSE_KEY) === '1';
   } catch {
     // 本地存储不可用时保持默认展开
+    return false;
   }
-  return { ds: false, tables: false };
 }
 
 function CollapsedRail({ label, onExpand }: { label: string; onExpand: () => void }) {
@@ -107,16 +100,14 @@ export default function FlowEditorPage() {
 
   const [dataSources, setDataSources] = useState<DataSource[]>([]);
   const [dsLoading, setDsLoading] = useState(true);
-  const [dsId, setDsId] = useState<number | null>(null);
-  const [tables, setTables] = useState<TableInfo[]>([]);
-  const [tablesLoading, setTablesLoading] = useState(false);
-  const [tablesError, setTablesError] = useState<string | null>(null);
+  /** 旧流程 Source 字段缺少 comment 时，用源表列信息只做展示补全，不写回配置。 */
+  const [commentHints, setCommentHints] = useState<Record<string, string>>({});
   const [running, setRunning] = useState(false);
   const [middleRunning, setMiddleRunning] = useState(false);
   const [lastRun, setLastRun] = useState<FlowRun | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [collapsed, setCollapsed] = useState<CollapsedState>(readCollapsed);
+  const [collapsed, setCollapsed] = useState<boolean>(readCollapsed);
   const [fitSignal, setFitSignal] = useState(0);
   const firstCollapseRender = useRef(true);
   const pollTimer = useRef<number | null>(null);
@@ -128,13 +119,13 @@ export default function FlowEditorPage() {
       return;
     }
     setFitSignal((v) => v + 1);
-  }, [collapsed.ds, collapsed.tables]);
+  }, [collapsed]);
 
-  const toggleColumn = (key: keyof CollapsedState) => {
+  const toggleCollapse = () => {
     setCollapsed((prev) => {
-      const next = { ...prev, [key]: !prev[key] };
+      const next = !prev;
       try {
-        localStorage.setItem(COLLAPSE_KEY, JSON.stringify(next));
+        localStorage.setItem(COLLAPSE_KEY, next ? '1' : '0');
       } catch {
         // 忽略存储失败
       }
@@ -146,58 +137,69 @@ export default function FlowEditorPage() {
     if (flowId) load(flowId);
   }, [flowId, load]);
 
-  useEffect(() => {
-    let alive = true;
+  const loadDataSources = useCallback(async () => {
     setDsLoading(true);
-    listDataSources({ page: 1, size: 200 })
-      .then((res) => {
-        if (alive) setDataSources(res.list);
-      })
-      .catch((e) => {
-        if (alive) message.error((e as Error).message || '数据源加载失败');
-      })
-      .finally(() => {
-        if (alive) setDsLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
+    try {
+      const res = await listDataSources({ page: 1, size: 200 });
+      setDataSources(res.list);
+    } catch (e) {
+      message.error((e as Error).message || '数据源加载失败');
+    } finally {
+      setDsLoading(false);
+    }
   }, [message]);
 
   useEffect(() => {
-    if (!flow || !dataSources.length) return;
-    setDsId((prev) => {
-      if (prev && dataSources.some((d) => d.id === prev)) return prev;
-      if (flow.dataSourceId && dataSources.some((d) => d.id === flow.dataSourceId)) return flow.dataSourceId;
-      return dataSources[0].id;
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [flow?.id, dataSources]);
+    void loadDataSources();
+  }, [loadDataSources]);
 
-  const loadTables = useCallback(
-    async (id: number) => {
-      setTablesLoading(true);
-      setTablesError(null);
-      try {
-        const list = await listTables(id);
-        setTables(list);
-      } catch (e) {
-        setTablesError((e as Error).message || '表列表加载失败');
-        setTables([]);
-      } finally {
-        setTablesLoading(false);
-      }
-    },
-    [],
-  );
+  // 旧流程字段没有 comment：按 Source 的 dataSourceId + tableName 拉一次列信息，
+  // 结果只用于展示层合成，不标脏、也不改写 store 中的节点配置。
+  const commentSourceSig = useMemo(() => {
+    const keys = new Set<string>();
+    nodes.forEach((node) => {
+      if (node.data.kind !== 'source') return;
+      const cfg = node.data.config as SourceConfig;
+      if (!cfg?.dataSourceId || !cfg.tableName || !Array.isArray(cfg.fields)) return;
+      if (!cfg.fields.some((field) => !field.comment)) return;
+      keys.add(`${cfg.dataSourceId}|${cfg.tableName}`);
+    });
+    return [...keys].sort().join('||');
+  }, [nodes]);
 
   useEffect(() => {
-    if (!dsId) {
-      setTables([]);
-      return;
-    }
-    loadTables(dsId);
-  }, [dsId, loadTables]);
+    if (!commentSourceSig) return undefined;
+    let alive = true;
+    const targets = commentSourceSig.split('||').map((item) => {
+      const [rawId, ...rest] = item.split('|');
+      return { dataSourceId: Number(rawId), tableName: rest.join('|') };
+    });
+    Promise.all(
+      targets.map(async ({ dataSourceId, tableName }) => {
+        try {
+          const columns = await listColumns(dataSourceId, tableName);
+          return { dataSourceId, tableName, columns };
+        } catch {
+          return { dataSourceId, tableName, columns: [] };
+        }
+      }),
+    ).then((results) => {
+      if (!alive) return;
+      setCommentHints((prev) => {
+        const next = { ...prev };
+        results.forEach(({ dataSourceId, tableName, columns }) => {
+          const prefix = `${dataSourceId}|${tableName.toLowerCase()}|`;
+          columns.forEach((column) => {
+            if (column.comment) next[`${prefix}${column.name.toLowerCase()}`] = column.comment;
+          });
+        });
+        return next;
+      });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [commentSourceSig]);
 
   useEffect(() => {
     if (!flow || changeSeq === 0) return;
@@ -224,32 +226,46 @@ export default function FlowEditorPage() {
   }, []);
 
   // 画布与面板展示「已保存配置 + 未保存草稿」，避免编辑中看不到变化；落库仍只用 store 的 nodes。
-  const displayNodes = useMemo(
-    () =>
-      nodes.map((n) => {
-        const draft = drafts[n.id];
-        if (!draft) return n;
-        return {
-          ...n,
-          data: {
-            ...n.data,
-            config: draft.config,
-            label: draft.label,
-            color: draft.color,
-          },
-        };
-      }),
-    [nodes, drafts],
-  );
+  const displayNodes = useMemo(() => {
+    const merged = nodes.map((n) => {
+      const draft = drafts[n.id];
+      if (!draft) return n;
+      return {
+        ...n,
+        data: {
+          ...n.data,
+          config: draft.config,
+          label: draft.label,
+          color: draft.color,
+        },
+      };
+    });
+    return merged.map((node) => {
+      if (node.data.kind !== 'source') return node;
+      const cfg = node.data.config as SourceConfig;
+      if (!cfg?.dataSourceId || !cfg.tableName || !Array.isArray(cfg.fields)) return node;
+      if (cfg.fields.every((field) => field.comment)) return node;
+      let changed = false;
+      const fields = cfg.fields.map((field) => {
+        if (field.comment) return field;
+        const hint =
+          commentHints[
+            `${cfg.dataSourceId}|${String(cfg.tableName).toLowerCase()}|${field.name.toLowerCase()}`
+          ];
+        if (!hint) return field;
+        changed = true;
+        return { ...field, comment: hint };
+      });
+      if (!changed) return node;
+      return { ...node, data: { ...node.data, config: { ...cfg, fields } } };
+    });
+  }, [nodes, drafts, commentHints]);
 
   const warnings = useMemo(() => dagWarnings(displayNodes, edges), [displayNodes, edges]);
 
-  const selectedDs = dataSources.find((d) => d.id === dsId) || null;
-
-  const addSource = async (table: TableInfo) => {
-    if (!selectedDs) return;
+  const addSource = async (dataSource: DataSource, table: TableInfo) => {
     try {
-      const columns = await listColumns(selectedDs.id, table.tableName);
+      const columns = await listColumns(dataSource.id, table.tableName);
       const count = nodes.filter(
         (n) => n.data.kind === 'source' && (n.data.config as { tableName?: string }).tableName === table.tableName,
       ).length;
@@ -260,11 +276,16 @@ export default function FlowEditorPage() {
           'source',
           { x: 80 + (sourceCount % 2) * 40, y: 460 + sourceCount * 90 },
           {
-            dataSourceId: selectedDs.id,
-            dataSourceName: selectedDs.name,
-            dbName: selectedDs.dbName,
+            dataSourceId: dataSource.id,
+            dataSourceName: dataSource.name,
+            dbName: dataSource.dbName,
             tableName: table.tableName,
-            fields: columns.map((c) => ({ name: c.name, type: c.type })),
+            fields: columns.map((c) => ({
+              name: c.name,
+              type: c.type,
+              ...(c.sourceType ? { sourceType: c.sourceType } : {}),
+              ...(c.comment ? { comment: c.comment } : {}),
+            })),
           },
           label,
         ),
@@ -751,35 +772,21 @@ export default function FlowEditorPage() {
       ) : null}
 
       <div className="editor-body">
-        {collapsed.ds ? (
-          <CollapsedRail label="数据源" onExpand={() => toggleColumn('ds')} />
+        {collapsed ? (
+          <CollapsedRail label="数据" onExpand={toggleCollapse} />
         ) : (
-          <DataSourceColumn
+          <SourceTreePanel
             dataSources={dataSources}
             loading={dsLoading}
-            selectedId={dsId}
-            onSelect={setDsId}
-            onOpenCreate={() => window.open('/data-source', '_blank')}
-            onCollapse={() => toggleColumn('ds')}
-          />
-        )}
-        {collapsed.tables ? (
-          <CollapsedRail label="表" onExpand={() => toggleColumn('tables')} />
-        ) : (
-          <TableColumn
-            dataSource={selectedDs}
-            tables={tables}
-            loading={tablesLoading}
-            error={tablesError}
-            onRefresh={() => dsId && loadTables(dsId)}
-            onAdd={addSource}
-            onCollapse={() => toggleColumn('tables')}
+            onRetryDataSources={() => void loadDataSources()}
+            onAddTable={(ds, tableName) => void addSource(ds, { tableName })}
+            onCollapse={toggleCollapse}
           />
         )}
         <div className="canvas-area">
           <Canvas flowId={flow.id} nodes={displayNodes} edges={edges} fitSignal={fitSignal} />
           <ConfigDrawer
-            nodes={nodes}
+            nodes={displayNodes}
             edges={edges}
             flowId={flow.id}
             dataSources={dataSources}

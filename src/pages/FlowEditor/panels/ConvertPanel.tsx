@@ -10,6 +10,7 @@ import type {
 } from '../../../types';
 import { findUpstream, outputFields, sourceDialectOf } from '../../../utils/dagUtils';
 import { displayDorisType, typeTooltip } from '../../../utils/dorisType';
+import { fieldLabel } from '../../../utils/fieldLabel';
 import { DangerLine, NodeCommon, SectionTitle, WarningLine, type PanelProps } from './common';
 import SqlPreview from './SqlPreview';
 
@@ -229,8 +230,11 @@ export default function ConvertPanel({
                   className="field-row"
                   style={{ gridTemplateColumns: GRID, opacity: row.remove ? 0.55 : 1 }}
                 >
-                  <span className="f-name" title={row.field}>
-                    {row.field}
+                  <span
+                    className="f-name"
+                    title={fieldLabel(sourceField(row.field) || { name: row.field })}
+                  >
+                    {fieldLabel(sourceField(row.field) || { name: row.field })}
                   </span>
                   <span
                     className="f-type"

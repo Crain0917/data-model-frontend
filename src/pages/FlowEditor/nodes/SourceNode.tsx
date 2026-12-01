@@ -12,7 +12,7 @@ export default function SourceNode({ id, data, selected }: NodeProps<FlowNode>) 
         <div className="node-icon">
           <DatabaseOutlined />
         </div>
-        <div className="n-name">{cfg.tableName || data.label}</div>
+        <div className="n-name">{data.label || cfg.tableName}</div>
         <div className="n-sub">{cfg.dataSourceName || '数据表'}</div>
       </div>
       {data.warning ? (

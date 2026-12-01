@@ -1,6 +1,7 @@
 import { useState, type MouseEvent } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
+  ApartmentOutlined,
   DatabaseOutlined,
   PartitionOutlined,
   HistoryOutlined,
@@ -15,6 +16,7 @@ import { dirtyDraftIds, useFlowStore } from '../pages/FlowEditor/store';
 
 const NAV = [
   { to: '/data-source', label: '数据源管理', icon: <DatabaseOutlined /> },
+  { to: '/assets', label: '数据资产', icon: <ApartmentOutlined /> },
   { to: '/flow', label: '任务管理', icon: <PartitionOutlined /> },
   { to: '/logs', label: '任务日志', icon: <HistoryOutlined /> },
   { to: '/downloads', label: '下载管理', icon: <CloudDownloadOutlined /> },
@@ -34,7 +36,10 @@ export default function AppLayout() {
   );
   const [leaveBusy, setLeaveBusy] = useState(false);
   const flush = location.pathname.endsWith('/editor');
-  const workspace = location.pathname === '/data-source' || location.pathname === '/logs';
+  // 进入画布后隐藏左侧全局导航，把宽度留给编排区域；返回任务列表后自动恢复。
+  const focusMode = flush;
+  const workspace =
+    location.pathname === '/data-source' || location.pathname === '/logs' || location.pathname === '/assets';
   const pageClass = flush ? 'page page--flush' : workspace ? 'page page--workspace' : 'page';
 
   const handleNav = (to: string) => (event: MouseEvent<HTMLAnchorElement>) => {
@@ -59,7 +64,8 @@ export default function AppLayout() {
   };
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell${focusMode ? ' app-shell--focus' : ''}`}>
+      {focusMode ? null : (
       <aside className="sidebar">
         <div className="brand">
           <div className="brand-mark">
@@ -100,6 +106,7 @@ export default function AppLayout() {
           </div>
         </div>
       </aside>
+      )}
 
       <main className="app-main">
         <div className={pageClass}>

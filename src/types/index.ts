@@ -20,6 +20,8 @@ export interface DataSource {
   httpPort?: number | null;
   /** 仅 Doris：数据源是否已配置 Stream Load 端口 */
   httpPortConfigured?: boolean;
+  /** Doris 数据源与计算引擎同集群：运行时可直接查询，无需重新同步。 */
+  sameDorisCluster?: boolean;
 }
 
 export interface PageResult<T> {
@@ -58,6 +60,8 @@ export interface ColumnInfo {
   type: string;
   /** 源库原始类型，如 bigint unsigned，仅用于展示提示。 */
   sourceType?: string;
+  /** 源字段注释（comment），用于界面展示 comment(column)。 */
+  comment?: string;
 }
 
 export type FlowNodeKind =
@@ -87,6 +91,8 @@ export interface FieldDef {
   type: string;
   /** 源库原始类型（仅 Source 字段保留，用于 tooltip）。 */
   sourceType?: string;
+  /** 字段注释，仅用于界面展示；存储与执行仍使用 name。 */
+  comment?: string;
 }
 
 export interface SortSpec {

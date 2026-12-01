@@ -4,6 +4,7 @@ import { CloudServerOutlined, DatabaseOutlined, ReloadOutlined } from '@ant-desi
 import type { ColumnInfo, FlowNode, NodeDataPreview } from '../types';
 import { previewNodeData } from '../api/flow';
 import { ApiError } from '../api/http';
+import { fieldLabel } from '../utils/fieldLabel';
 
 interface PreviewModalProps {
   open: boolean;
@@ -92,7 +93,11 @@ export default function PreviewModal({
     };
   }, [open, nodeId, flowId, dagJson, token, limit]);
 
-  const columns = data?.columns?.length ? data.columns : fallbackColumns;
+  const columns = (data?.columns?.length ? data.columns : fallbackColumns).map((column) => {
+    if (column.comment) return column;
+    const fallback = fallbackColumns.find((field) => field.name === column.name);
+    return fallback?.comment ? { ...column, comment: fallback.comment } : column;
+  });
   const records = (data?.rows || []).map((row, index) => {
     const record: Record<string, unknown> = { __key: String(index) };
     columns.forEach((c, i) => {
@@ -104,7 +109,7 @@ export default function PreviewModal({
   const tableColumns = columns.map((c) => ({
     title: (
       <span>
-        {c.name}
+        {fieldLabel(c)}
         {c.type ? <Tag style={{ marginLeft: 4, fontSize: 9 }}>{c.type}</Tag> : null}
       </span>
     ),

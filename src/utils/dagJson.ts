@@ -552,6 +552,7 @@ function reverseConfig(kind: FlowNodeKind, raw: Json, nodeId: string, edges: Flo
           name: f.name,
           type: f.type,
           ...(f.sourceType ? { sourceType: f.sourceType } : {}),
+          ...(f.comment ? { comment: f.comment } : {}),
         })),
         filter: { conditions: conditionRows((raw.filter as Json | undefined)?.conditions) },
       };

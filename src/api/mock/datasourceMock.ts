@@ -20,6 +20,7 @@ const SEED: DataSource[] = [
     extraParams: '{"httpPort":8040}',
     httpPort: 8040,
     httpPortConfigured: true,
+    sameDorisCluster: true,
     remark: '生产 ODS 集群，订单与用户主题',
     lastTestStatus: 'SUCCESS',
     lastTestTime: '2026-11-13 11:42:18',
@@ -62,6 +63,7 @@ const SEED: DataSource[] = [
     port: 9030,
     dbName: 'ads_staging',
     username: 'etl',
+    sameDorisCluster: false,
     remark: 'ADS 预发集群（新增，尚未测试）',
     lastTestStatus: 'UNKNOWN',
     lastTestTime: null,
@@ -78,61 +80,66 @@ const TABLE_MAP: Record<string, string[]> = {
 
 const COLUMN_MAP: Record<string, ColumnInfo[]> = {
   orders: [
-    { name: 'order_id', type: 'BIGINT' },
-    { name: 'user_id', type: 'BIGINT' },
-    { name: 'amt', type: 'DOUBLE' },
-    { name: 'status', type: 'VARCHAR(32)' },
-    { name: 'city', type: 'VARCHAR(64)' },
-    { name: 'org_code', type: 'VARCHAR(32)' },
-    { name: 'ts', type: 'DATETIME' },
-    { name: 'remark', type: 'VARCHAR(255)' },
+    { name: 'order_id', type: 'BIGINT', comment: '订单ID' },
+    { name: 'user_id', type: 'BIGINT', comment: '用户ID' },
+    { name: 'amt', type: 'DOUBLE', comment: '订单金额' },
+    { name: 'status', type: 'VARCHAR(32)', comment: '订单状态' },
+    { name: 'city', type: 'VARCHAR(64)', comment: '城市' },
+    { name: 'org_code', type: 'VARCHAR(32)', comment: '机构编码' },
+    { name: 'ts', type: 'DATETIME', comment: '下单时间' },
+    { name: 'remark', type: 'VARCHAR(255)', comment: '备注' },
   ],
   orders_bak: [
-    { name: 'order_id', type: 'BIGINT' },
-    { name: 'user_id', type: 'BIGINT' },
-    { name: 'amount', type: 'DOUBLE' },
-    { name: 'city_name', type: 'VARCHAR(64)' },
-    { name: 'ts', type: 'DATETIME' },
+    { name: 'order_id', type: 'BIGINT', comment: '订单ID' },
+    { name: 'user_id', type: 'BIGINT', comment: '用户ID' },
+    { name: 'amount', type: 'DOUBLE', comment: '订单金额' },
+    { name: 'city_name', type: 'VARCHAR(64)', comment: '城市名称' },
+    { name: 'ts', type: 'DATETIME', comment: '下单时间' },
   ],
   users: [
-    { name: 'user_id', type: 'BIGINT' },
-    { name: 'cust_name', type: 'VARCHAR(128)' },
-    { name: 'city', type: 'VARCHAR(64)' },
-    { name: 'level', type: 'INT' },
-    { name: 'register_ts', type: 'DATETIME' },
+    { name: 'user_id', type: 'BIGINT', comment: '用户ID' },
+    { name: 'cust_name', type: 'VARCHAR(128)', comment: '客户名称' },
+    { name: 'city', type: 'VARCHAR(64)', comment: '城市' },
+    { name: 'level', type: 'INT', comment: '会员等级' },
+    { name: 'register_ts', type: 'DATETIME', comment: '注册时间' },
   ],
   order_items: [
-    { name: 'item_id', type: 'BIGINT' },
-    { name: 'order_id', type: 'BIGINT' },
-    { name: 'product_id', type: 'BIGINT' },
-    { name: 'qty', type: 'INT' },
-    { name: 'price', type: 'DECIMAL(18,2)' },
+    { name: 'item_id', type: 'BIGINT', comment: '明细ID' },
+    { name: 'order_id', type: 'BIGINT', comment: '订单ID' },
+    { name: 'product_id', type: 'BIGINT', comment: '商品ID' },
+    { name: 'qty', type: 'INT', comment: '数量' },
+    { name: 'price', type: 'DECIMAL(18,2)', comment: '单价' },
   ],
   dim_city: [
-    { name: 'city', type: 'VARCHAR(64)' },
-    { name: 'province', type: 'VARCHAR(64)' },
-    { name: 'region', type: 'VARCHAR(32)' },
+    { name: 'city', type: 'VARCHAR(64)', comment: '城市' },
+    { name: 'province', type: 'VARCHAR(64)', comment: '省份' },
+    { name: 'region', type: 'VARCHAR(32)', comment: '区域' },
   ],
   fact_payment: [
-    { name: 'pay_id', type: 'BIGINT' },
-    { name: 'order_id', type: 'BIGINT' },
-    { name: 'pay_amt', type: 'DOUBLE' },
-    { name: 'pay_ts', type: 'DATETIME' },
+    { name: 'pay_id', type: 'BIGINT', comment: '支付ID' },
+    { name: 'order_id', type: 'BIGINT', comment: '订单ID' },
+    { name: 'pay_amt', type: 'DOUBLE', comment: '支付金额' },
+    { name: 'pay_ts', type: 'DATETIME', comment: '支付时间' },
   ],
   dws_order_summary: [
-    { name: 'city', type: 'VARCHAR(64)' },
-    { name: 'order_cnt', type: 'BIGINT' },
-    { name: 'sum_amt', type: 'DOUBLE' },
-    { name: 'last_ts', type: 'DATETIME' },
+    { name: 'city', type: 'VARCHAR(64)', comment: '城市' },
+    { name: 'order_cnt', type: 'BIGINT', comment: '订单数' },
+    { name: 'sum_amt', type: 'DOUBLE', comment: '销售总额' },
+    { name: 'last_ts', type: 'DATETIME', comment: '最近下单时间' },
   ],
 };
 
 const DEFAULT_COLUMNS: ColumnInfo[] = [
-  { name: 'id', type: 'BIGINT' },
-  { name: 'name', type: 'VARCHAR(128)' },
-  { name: 'amount', type: 'DOUBLE' },
-  { name: 'created_at', type: 'DATETIME' },
+  { name: 'id', type: 'BIGINT', comment: '主键ID' },
+  { name: 'name', type: 'VARCHAR(128)', comment: '名称' },
+  { name: 'amount', type: 'DOUBLE', comment: '金额' },
+  { name: 'created_at', type: 'DATETIME', comment: '创建时间' },
 ];
+
+/** 供资产 Mock 复用同一份字段注释。 */
+export function mockColumnsOf(table: string): ColumnInfo[] {
+  return COLUMN_MAP[table] || DEFAULT_COLUMNS;
+}
 
 function load(): DataSource[] {
   const raw = localStorage.getItem(STORE_KEY);
@@ -141,7 +148,12 @@ function load(): DataSource[] {
     return [...SEED];
   }
   try {
-    return JSON.parse(raw) as DataSource[];
+    const list = JSON.parse(raw) as DataSource[];
+    return list.map((item) =>
+      item.sameDorisCluster === undefined
+        ? { ...item, sameDorisCluster: item.type === 'DORIS' ? item.id === 1 : false }
+        : item,
+    );
   } catch {
     return [...SEED];
   }
@@ -232,6 +244,6 @@ export const datasourceMock = {
   },
 
   columns(table: string) {
-    return delay({ list: COLUMN_MAP[table] || DEFAULT_COLUMNS });
+    return delay({ list: mockColumnsOf(table) });
   },
 };

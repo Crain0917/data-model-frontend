@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { App, Button, Input, Select, Spin, Tag, Tooltip } from 'antd';
 import {
+  CloudServerOutlined,
   DatabaseOutlined,
   HolderOutlined,
   ReloadOutlined,
@@ -12,6 +13,7 @@ import type { SourceConfig } from '../../../types';
 import { listColumns, listTables } from '../../../api/datasource';
 import { NodeCommon, SectionTitle, useDragSort, type PanelProps } from './common';
 import { normalizeDorisType, typeTooltip } from '../../../utils/dorisType';
+import { fieldLabel } from '../../../utils/fieldLabel';
 import ConditionEditor from './ConditionEditor';
 import SqlPreview from './SqlPreview';
 
@@ -29,7 +31,9 @@ export default function SourcePanel({
   const { message } = App.useApp();
   const cfg = node.data.config as SourceConfig;
   const fields = cfg.fields || [];
-  const dialect = dataSources.find((d) => d.id === cfg.dataSourceId)?.type;
+  const selectedDataSource = dataSources.find((d) => d.id === cfg.dataSourceId);
+  const dialect = selectedDataSource?.type;
+  const isSameCluster = selectedDataSource?.sameDorisCluster === true;
   const [tables, setTables] = useState<Array<{ tableName: string }>>([]);
   const [loadingTables, setLoadingTables] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -70,6 +74,7 @@ export default function SourcePanel({
         name: f.name,
         type: f.type,
         ...(f.sourceType ? { sourceType: f.sourceType } : {}),
+        ...(f.comment ? { comment: f.comment } : {}),
       }));
     } catch (e) {
       message.error(`字段加载失败：${(e as Error).message}`);
@@ -111,6 +116,7 @@ export default function SourcePanel({
             name: f.name,
             type: next.type,
             ...(next.sourceType ? { sourceType: next.sourceType } : {}),
+            ...(next.comment ? { comment: next.comment } : {}),
           };
         });
       const keptNames = new Set(kept.map((f) => f.name));
@@ -147,6 +153,13 @@ export default function SourcePanel({
           }}
         />
       </div>
+
+      {isSameCluster ? (
+        <div className="same-cluster-tip">
+          <CloudServerOutlined />
+          <span>当前表已在 Doris 计算引擎中，运行时直接查询，无需重新同步</span>
+        </div>
+      ) : null}
 
       <div className="form-section">
         <SectionTitle>数据表</SectionTitle>
@@ -202,7 +215,9 @@ export default function SourcePanel({
         {showFields ? (
           <>
             <div className="form-hint" style={{ margin: '8px 0 6px' }}>
-              拖动可调整字段顺序，同步按此顺序写入。类型为 Doris 归一化类型，鼠标悬停可查看源库原始类型。
+              {isSameCluster
+                ? '拖动可调整字段顺序，运行时按此顺序查询。类型为 Doris 归一化类型，鼠标悬停可查看源库原始类型。'
+                : '拖动可调整字段顺序，同步按此顺序写入。类型为 Doris 归一化类型，鼠标悬停可查看源库原始类型。'}
             </div>
             <div className="field-table" style={{ maxHeight: 260, overflow: 'auto' }}>
               <div className="field-row field-row--head" style={{ gridTemplateColumns: '22px 1fr 110px' }}>
@@ -228,7 +243,9 @@ export default function SourcePanel({
                     >
                       <HolderOutlined />
                     </span>
-                    <span className="f-name">{f.name}</span>
+                    <span className="f-name" title={fieldLabel(f)}>
+                      {fieldLabel(f)}
+                    </span>
                     <Tooltip title={typeTooltip(f.sourceType || f.type, shownType)}>
                       <Tag style={{ margin: 0, fontSize: 10 }}>{shownType}</Tag>
                     </Tooltip>
@@ -241,16 +258,18 @@ export default function SourcePanel({
       </div>
 
       <div className="form-section">
-        <SectionTitle>过滤条件（导入时下推）</SectionTitle>
+        <SectionTitle>{isSameCluster ? '过滤条件（查询时下推）' : '过滤条件（导入时下推）'}</SectionTitle>
         <div className="form-hint" style={{ marginBottom: 8 }}>
-          只把满足条件的行同步到 Doris；条件会下推到源库 WHERE，不先全量拉取。不配置则全量导入。
+          {isSameCluster
+            ? '条件会下推到源库 WHERE，运行时直接查询，不先全量拉取。不配置则查询全表。'
+            : '只把满足条件的行同步到 Doris；条件会下推到源库 WHERE，不先全量拉取。不配置则全量导入。'}
         </div>
         <ConditionEditor
           conditions={cfg.filter?.conditions || []}
           fields={cfg.fields || []}
           alias="a"
           allowRegexp={false}
-          emptyText="未配置过滤条件，全量导入。"
+          emptyText={isSameCluster ? '未配置过滤条件，运行时查询全表。' : '未配置过滤条件，全量导入。'}
           onChange={(conditions) => patch({ filter: { conditions } })}
         />
       </div>
@@ -268,7 +287,9 @@ export default function SourcePanel({
       <SqlPreview node={node} nodes={nodes} edges={edges} flowId={flowId} onPreviewSql={onPreviewSql} />
 
       <div className="form-hint" style={{ marginTop: 8 }}>
-        Source 执行时由后端 Stream Load 同步到 Doris，下游节点引用该副本表。一张表可以在画布中生成多个 Source。
+        {isSameCluster
+          ? '该表与平台 Doris 同集群，Source 执行时直接查询源表，不做副本同步，下游节点引用该查询结果。一张表可以在画布中生成多个 Source。'
+          : 'Source 执行时由后端 Stream Load 同步到 Doris，下游节点引用该副本表。一张表可以在画布中生成多个 Source。'}
       </div>
     </div>
   );

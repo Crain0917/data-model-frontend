@@ -10,6 +10,7 @@ import type {
 } from '../../../types';
 import { NODE_COLORS } from '../../../utils/nodeMeta';
 import { displayDorisType } from '../../../utils/dorisType';
+import { fieldLabel } from '../../../utils/fieldLabel';
 
 export interface PanelProps {
   node: FlowNode;
@@ -85,7 +86,7 @@ export function DangerLine({ children }: { children: ReactNode }) {
 }
 
 export function fieldOptions(fields: FieldDef[]) {
-  return fields.map((f) => ({ value: f.name, label: `${f.name}  ·  ${displayDorisType(f.type)}` }));
+  return fields.map((f) => ({ value: f.name, label: `${fieldLabel(f)}  ·  ${displayDorisType(f.type)}` }));
 }
 
 /**
