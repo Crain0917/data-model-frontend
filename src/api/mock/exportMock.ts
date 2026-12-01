@@ -4,6 +4,7 @@ import type {
   ExportDownloadInfo,
   ExportEligibility,
   ExportFormat,
+  ExportSqlInfo,
   ExportTaskPage,
   ExportTaskRecord,
 } from '../export';
@@ -52,9 +53,10 @@ const tasks: ExportTaskRecord[] = [
     flowName: '订单清洗任务',
     nodeId: 'filter_1',
     nodeName: 'filter_1',
-    nodeLabel: '订单过滤',
+    nodeLabel: '订单清洗任务-订单过滤',
     format: 'parquet',
     status: 'DORIS_EXPORT_SUCCESS',
+    progress: '100%',
     shardCount: 3,
     createdAt: fmt(ago(2 * DAY)),
     lastDownloadAt: fmt(ago(60 * 60 * 1000)),
@@ -68,9 +70,11 @@ const tasks: ExportTaskRecord[] = [
     flowName: '用户画像聚合',
     nodeId: 'group_by_1',
     nodeName: 'group_by_1',
-    nodeLabel: '分组聚合',
+    nodeLabel: '用户画像聚合-分组聚合',
     format: 'csv_with_names',
+    separator: null,
     status: 'INIT',
+    progress: '0%',
     shardCount: 0,
     createdAt: fmt(ago(30 * 1000)),
     lastDownloadAt: null,
@@ -84,9 +88,10 @@ const tasks: ExportTaskRecord[] = [
     flowName: '日志明细导出',
     nodeId: 'convert_1',
     nodeName: 'convert_1',
-    nodeLabel: '类型转换',
+    nodeLabel: '日志明细导出-类型转换',
     format: 'orc',
     status: 'DORIS_EXPORT_SUCCESS',
+    progress: '100%',
     shardCount: 2,
     createdAt: fmt(ago(9 * DAY)),
     lastDownloadAt: fmt(ago(8 * DAY)),
@@ -100,9 +105,10 @@ const tasks: ExportTaskRecord[] = [
     flowName: '退款明细',
     nodeId: 'join_1',
     nodeName: 'join_1',
-    nodeLabel: '退款关联',
+    nodeLabel: '退款明细-退款关联',
     format: 'csv',
     status: 'DORIS_EXPORT_FAILED',
+    progress: null,
     shardCount: 0,
     createdAt: fmt(ago(55 * 60 * 1000)),
     lastDownloadAt: null,
@@ -116,9 +122,11 @@ const tasks: ExportTaskRecord[] = [
     flowName: '渠道汇总',
     nodeId: 'union_1',
     nodeName: 'union_1',
-    nodeLabel: '渠道合并',
+    nodeLabel: '渠道汇总-渠道合并',
     format: 'csv_with_names_and_types',
+    separator: ';',
     status: 'DORIS_EXPORT_SUCCESS',
+    progress: '100%',
     shardCount: 5,
     createdAt: fmt(ago(DAY)),
     lastDownloadAt: null,
@@ -138,14 +146,18 @@ function tick() {
     if (info.autoProgress && info.exportStartedAt) {
       const age = now - info.exportStartedAt;
       if (task.status !== 'DORIS_EXPORT_SUCCESS') {
-        if (age > 12_000) {
+        if (age > 30_000) {
           task.status = 'DORIS_EXPORT_SUCCESS';
+          task.progress = '100%';
           task.shardCount = 4;
           task.crcStatus = 'NONE';
         } else if (age > 4_000) {
           task.status = 'DORIS_EXPORTING';
+          // 演示「运行中」进度：4s~30s 期间由 10% 递增到 75%，便于截取运行中样例。
+          task.progress = `${Math.min(75, Math.round(age / 400))}%`;
         } else {
           task.status = 'INIT';
+          task.progress = '0%';
         }
       }
     }
@@ -160,6 +172,37 @@ function tick() {
 
 function cloneTask(task: ExportTaskRecord): ExportTaskRecord {
   return { ...task, expired: task.expired || Date.now() - new Date(task.createdAt).getTime() > 7 * DAY };
+}
+
+function compactStamp(value: string): string {
+  const digits = value.replace(/\D/g, '').slice(0, 14);
+  if (digits.length < 14) return '20260101-000000';
+  return `${digits.slice(0, 8)}-${digits.slice(8)}`;
+}
+
+/** 生成演示用导出 SQL；凭证按后端约定脱敏为 ******。 */
+function buildExportSql(task: ExportTaskRecord): string {
+  const table = `dm_${task.flowId}_${task.nodeId}`;
+  const stamp = compactStamp(task.createdAt);
+  const isCsv = ['csv', 'csv_with_names', 'csv_with_names_and_types'].includes(task.format);
+  const separator = task.separator ?? ',';
+  const lines = [
+    `/* 导出任务 ${task.id} · ${task.flowName} / ${task.nodeLabel || task.nodeName} */`,
+    `EXPORT TABLE \`doris_dm\`.\`${table}\``,
+    `TO "s3://datamodel/export/${task.flowId}/${table}/${stamp}/${task.id}/"`,
+    'PROPERTIES (',
+    `  "format" = "${task.format}",`,
+  ];
+  if (isCsv) {
+    lines.push(`  "column_separator" = "${separator}",`);
+  }
+  lines.push(
+    '  "AWS_ACCESS_KEY" = "******",',
+    '  "AWS_SECRET_KEY" = "******",',
+    '  "s3.endpoint" = "http://silo:9790"',
+    ');',
+  );
+  return lines.join('\n');
 }
 
 export const exportMock = {
@@ -180,7 +223,12 @@ export const exportMock = {
     };
   },
 
-  async create(flowId: string, nodeId: string, format: ExportFormat): Promise<CreateExportTaskResult> {
+  async create(
+    flowId: string,
+    nodeId: string,
+    format: ExportFormat,
+    separator?: string | null,
+  ): Promise<CreateExportTaskResult> {
     seq += 1;
     const id = String(seq);
     const nodeName = `${nodeId}_mock`;
@@ -190,9 +238,11 @@ export const exportMock = {
       flowName: `Mock 任务 ${flowId}`,
       nodeId,
       nodeName,
-      nodeLabel: nodeName,
+      nodeLabel: `Mock 任务 ${flowId}-${nodeName}`,
       format,
+      separator: separator ?? null,
       status: 'INIT',
+      progress: '0%',
       shardCount: 0,
       createdAt: fmt(new Date()),
       lastDownloadAt: null,
@@ -259,6 +309,18 @@ export const exportMock = {
         url: `data:text/plain;charset=utf-8,${encodeURIComponent(f.content)}`,
         size: f.size,
       })),
+    };
+  },
+
+  async sql(id: string): Promise<ExportSqlInfo> {
+    tick();
+    const task = tasks.find((t) => t.id === id);
+    if (!task) throw new ApiError('导出任务不存在', 404, null, 404);
+    return {
+      taskId: task.id,
+      format: task.format,
+      separator: task.separator ?? null,
+      sql: buildExportSql(task),
     };
   },
 

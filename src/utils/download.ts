@@ -214,6 +214,25 @@ async function fetchFileToSink(
   await sink.finish();
 }
 
+export interface ExportManifestLike {
+  checksumReady?: boolean;
+  exportTaskId?: string | number;
+  fileList?: Array<{ fileName: string; size: number; etag?: string | null; crc32?: string | null }>;
+}
+
+/** 把下载清单写成可下载的 manifest.json（与分片走同一套保存逻辑）。 */
+export function buildManifestTarget(
+  manifest: ExportManifestLike | null | undefined,
+): DownloadTarget | null {
+  if (!manifest) return null;
+  const json = JSON.stringify(manifest, null, 2);
+  return {
+    fileName: 'manifest.json',
+    url: `data:application/json;charset=utf-8,${encodeURIComponent(json)}`,
+    size: new TextEncoder().encode(json).length,
+  };
+}
+
 export function mergeDownloadTargets(info: {
   manifest?: { fileList?: Array<{ fileName: string; size: number; crc32?: string | null }> };
   files?: Array<{ fileName: string; url: string; size: number }>;

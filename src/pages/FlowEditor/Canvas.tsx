@@ -13,7 +13,7 @@ import {
   type NodeChange,
   type NodeTypes,
 } from '@xyflow/react';
-import { App, Button, Modal, Radio } from 'antd';
+import { App, Button, Input, Modal, Radio } from 'antd';
 import { CloudDownloadOutlined, DeleteOutlined, ThunderboltFilled } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import type { FlowEdge, FlowNode, FlowNodeKind } from '../../types';
@@ -26,6 +26,7 @@ import {
   EXPORT_FORMATS,
   createExportTask,
   getExportEligibility,
+  isCsvExportFormat,
   type ExportEligibility,
   type ExportFormat,
 } from '../../api/export';
@@ -35,6 +36,20 @@ import SourceNode from './nodes/SourceNode';
 import TransformNode from './nodes/TransformNode';
 import SinkNode from './nodes/SinkNode';
 import NodePalette from './NodePalette';
+
+/** CSV 分隔符快捷项；制表符按后端约定提交转义串 \t。 */
+const SEPARATOR_SHORTCUTS = [
+  { label: '逗号', value: ',' },
+  { label: '制表符', value: '\\t' },
+  { label: '竖线', value: '|' },
+  { label: '分号', value: ';' },
+];
+
+function describeSeparator(value: string): string {
+  if (value === '\\t') return '制表符（\\t）';
+  if (value === ',') return '逗号（,）';
+  return value;
+}
 
 const nodeTypes: NodeTypes = {
   source: SourceNode,
@@ -115,6 +130,7 @@ function CanvasInner({ flowId, nodes, edges, fitSignal = 0 }: Props) {
   const [exportEligibility, setExportEligibility] = useState<ExportEligibility | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportFormat, setExportFormat] = useState<ExportFormat>('parquet');
+  const [exportSeparator, setExportSeparator] = useState('');
   const [exportChecking, setExportChecking] = useState(false);
   const [exportSubmitting, setExportSubmitting] = useState(false);
 
@@ -320,6 +336,7 @@ function CanvasInner({ flowId, nodes, edges, fitSignal = 0 }: Props) {
         setExportTarget({ nodeId, label: node.data.label });
         setExportEligibility(result);
         setExportFormat('parquet');
+        setExportSeparator('');
         setExportOpen(true);
       } catch (e) {
         message.error({
@@ -338,14 +355,16 @@ function CanvasInner({ flowId, nodes, edges, fitSignal = 0 }: Props) {
     if (!exportTarget || exportSubmitting) return;
     setExportSubmitting(true);
     const formatLabel = EXPORT_FORMATS.find((f) => f.value === exportFormat)?.label || exportFormat;
+    const separator = isCsvExportFormat(exportFormat) && exportSeparator !== '' ? exportSeparator : undefined;
     try {
-      await createExportTask(flowId, exportTarget.nodeId, exportFormat);
+      await createExportTask(flowId, exportTarget.nodeId, exportFormat, separator);
       setExportOpen(false);
       message.success('导出任务已提交');
+      const separatorNote = separator ? `，分隔符 ${describeSeparator(separator)}` : '';
       notification.success({
         key: 'export-submitted',
         message: '导出任务已提交',
-        description: `「${exportTarget.label}」将以 ${formatLabel} 格式导出，完成后可在下载管理下载。`,
+        description: `「${exportTarget.label}」将以 ${formatLabel} 格式导出${separatorNote}，完成后可在下载管理下载。`,
         duration: 8,
         actions: (
           <Button
@@ -590,6 +609,37 @@ function CanvasInner({ flowId, nodes, edges, fitSignal = 0 }: Props) {
               </Radio>
             ))}
           </Radio.Group>
+          {isCsvExportFormat(exportFormat) ? (
+            <div className="export-separator">
+              <div className="export-modal-label">
+                分隔符<span className="export-separator-optional">（可选）</span>
+              </div>
+              <Input
+                value={exportSeparator}
+                onChange={(e) => setExportSeparator(e.target.value)}
+                placeholder="不填写默认逗号（,）"
+                allowClear
+                maxLength={8}
+              />
+              <div className="export-separator-quick">
+                <span className="soft-label">快捷选择</span>
+                {SEPARATOR_SHORTCUTS.map((item) => (
+                  <Button
+                    key={item.label}
+                    size="small"
+                    type={exportSeparator === item.value ? 'primary' : 'default'}
+                    onClick={() => setExportSeparator(item.value)}
+                  >
+                    {item.label}
+                    <span className="export-separator-code">{item.value}</span>
+                  </Button>
+                ))}
+              </div>
+              <div className="form-hint">
+                不填写时默认使用英文逗号（,）分隔；制表符快捷项按后端约定以 \t 提交。
+              </div>
+            </div>
+          ) : null}
           <div className="form-hint">
             大数据量优先选择 parquet / orc，文件更小、下载更快；仅支持 Doris 整表导出。
           </div>

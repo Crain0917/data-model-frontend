@@ -15,6 +15,8 @@ import {
   CheckCircleFilled,
   CloseCircleFilled,
   CloudDownloadOutlined,
+  CodeOutlined,
+  CopyOutlined,
   DownloadOutlined,
   ExclamationCircleFilled,
   FileProtectOutlined,
@@ -28,13 +30,17 @@ import {
 import dayjs from 'dayjs';
 import {
   getExportDownloadInfo,
+  getExportSql,
+  isCsvExportFormat,
   isExportExpiredError,
   listExportTasks,
   triggerExportCrc,
+  type ExportSqlInfo,
   type ExportTaskRecord,
 } from '../../api/export';
 import { ApiError } from '../../api/http';
 import {
+  buildManifestTarget,
   mergeDownloadTargets,
   pickDownloadDirectory,
   runExportDownload,
@@ -96,6 +102,20 @@ function isCrcRunning(task: ExportTaskRecord) {
   return task.crcStatus === 'CRC_RUNNING';
 }
 
+function describeSeparator(value?: string | null): string {
+  if (value == null || value === '') return '默认逗号（,）';
+  if (value === '\\t') return '制表符（\\t）';
+  if (value === ',') return '逗号（,）';
+  return value;
+}
+
+interface SqlModalState {
+  task: ExportTaskRecord;
+  loading: boolean;
+  error?: string;
+  info?: ExportSqlInfo;
+}
+
 function ExportStatusChip({ task }: { task: ExportTaskRecord }) {
   const meta = EXPORT_STATUS[task.status] || { text: task.status || '未知', cls: '' };
   return (
@@ -115,6 +135,7 @@ export default function DownloadsPage() {
   const [query, setQuery] = useState({ page: 1, pageSize: 10, keyword: '' });
   const [keywordInput, setKeywordInput] = useState('');
   const [panel, setPanel] = useState<DownloadPanelState | null>(null);
+  const [sqlModal, setSqlModal] = useState<SqlModalState | null>(null);
   const handleRef = useRef<DownloadHandle | null>(null);
 
   const load = useCallback(
@@ -180,6 +201,11 @@ export default function DownloadsPage() {
           return;
         }
         const targets = mergeDownloadTargets(info);
+        const withManifest = Boolean(info.manifest?.checksumReady);
+        if (withManifest) {
+          const manifestTarget = buildManifestTarget(info.manifest);
+          if (manifestTarget) targets.push(manifestTarget);
+        }
         setPanel({ task, phase: 'running', progress: null });
         const handle = runExportDownload(targets, {
           dir,
@@ -207,7 +233,7 @@ export default function DownloadsPage() {
         handleRef.current = handle;
         try {
           await handle.promise;
-          message.success('文件下载完成');
+          message.success(withManifest ? '分片与校验清单下载完成' : '文件下载完成');
         } finally {
           handleRef.current = null;
         }
@@ -235,6 +261,10 @@ export default function DownloadsPage() {
     async (task: ExportTaskRecord) => {
       if (handleRef.current) {
         message.warning('已有下载任务进行中，请等待完成或取消');
+        return;
+      }
+      if (isCrcRunning(task)) {
+        message.warning('CRC 生成中，完成后可下载');
         return;
       }
       if (isExpired(task)) {
@@ -312,6 +342,32 @@ export default function DownloadsPage() {
     });
   };
 
+  const openExportSql = useCallback(async (task: ExportTaskRecord) => {
+    setSqlModal({ task, loading: true });
+    try {
+      const info = await getExportSql(task.id);
+      setSqlModal((prev) =>
+        prev && prev.task.id === task.id ? { ...prev, loading: false, error: undefined, info } : prev,
+      );
+    } catch (e) {
+      const error = (e as Error).message || '导出 SQL 获取失败';
+      setSqlModal((prev) =>
+        prev && prev.task.id === task.id ? { ...prev, loading: false, info: undefined, error } : prev,
+      );
+    }
+  }, []);
+
+  const copySql = async () => {
+    const sql = sqlModal?.info?.sql;
+    if (!sql) return;
+    try {
+      await navigator.clipboard.writeText(sql);
+      message.success('已复制导出 SQL');
+    } catch {
+      message.error('复制失败，请手动选择后复制');
+    }
+  };
+
   const onSearch = (value: string) => {
     setQuery((prev) => ({ ...prev, keyword: value.trim(), page: 1 }));
   };
@@ -358,9 +414,12 @@ export default function DownloadsPage() {
     {
       title: '下载节点',
       dataIndex: 'nodeName',
+      width: 260,
       render: (value: string, record) => {
-        const node = record.nodeLabel || value || '—';
-        const text = `${record.flowName || '—'}-${node}`;
+        // nodeLabel 已由后端拼成 `${任务名称}-${节点信息名称}`，直接展示，避免重复拼接。
+        const text =
+          record.nodeLabel ||
+          (record.flowName && value ? `${record.flowName}-${value}` : value || record.nodeId || '—');
         return (
           <span className="dl-node" title={text}>
             {text}
@@ -369,18 +428,18 @@ export default function DownloadsPage() {
       },
     },
     {
+      title: '生成进度',
+      dataIndex: 'progress',
+      width: 100,
+      render: (value: string | null) =>
+        value ? <span className="dl-gen-progress">{value}</span> : <span className="dl-muted">—</span>,
+    },
+    {
       title: '文件分片数量',
       dataIndex: 'shardCount',
       width: 108,
       align: 'right',
       render: (value: number) => <span className="dl-shard">{value ?? 0}</span>,
-    },
-    {
-      title: '下载时间',
-      dataIndex: 'lastDownloadAt',
-      width: 168,
-      render: (value: string | null) =>
-        value ? <span className="dl-time">{formatTime(value)}</span> : <span className="dl-muted">—</span>,
     },
     {
       title: '生成时间',
@@ -394,26 +453,40 @@ export default function DownloadsPage() {
       ),
     },
     {
+      title: '下载时间',
+      dataIndex: 'lastDownloadAt',
+      width: 168,
+      render: (value: string | null) =>
+        value ? <span className="dl-time">{formatTime(value)}</span> : <span className="dl-muted">—</span>,
+    },
+    {
       title: '操作',
       key: 'actions',
-      width: 250,
+      width: 400,
+      fixed: 'right',
       render: (_: unknown, record) => {
         const expired = isExpired(record);
         const success = record.status === 'DORIS_EXPORT_SUCCESS';
-        const downloadDisabled = expired || !success;
+        const crcRunning = isCrcRunning(record);
+        const downloadDisabled = expired || !success || crcRunning;
         const tip = expired
           ? '超过7天的任务需要重新下载'
-          : record.status === 'DORIS_EXPORT_FAILED'
-            ? '导出失败，无法下载'
-            : success
-              ? '并行下载全部分片'
-              : '文件生成中，请稍候';
-        const crcDisabled = !success || record.crcStatus === 'CRC_RUNNING' || record.crcStatus === 'CRC_SUCCESS';
+          : crcRunning
+            ? 'CRC 生成中，完成后可下载'
+            : record.status === 'DORIS_EXPORT_FAILED'
+              ? '导出失败，无法下载'
+              : success
+                ? record.crcStatus === 'CRC_FAIL'
+                  ? '下载分片（CRC 校验失败，不含校验清单）'
+                  : '并行下载全部分片'
+                : '文件生成中，请稍候';
+        const crcSuccess = record.crcStatus === 'CRC_SUCCESS';
+        const crcDisabled = !success || record.crcStatus === 'CRC_RUNNING' || crcSuccess;
         const crcText =
           record.crcStatus === 'CRC_RUNNING'
             ? 'CRC 生成中'
-            : record.crcStatus === 'CRC_SUCCESS'
-              ? 'CRC 已生成'
+            : crcSuccess
+              ? '已生成CRC校验清单'
               : record.crcStatus === 'CRC_FAIL'
                 ? '重新生成 CRC'
                 : '生成 CRC 校验清单';
@@ -436,7 +509,7 @@ export default function DownloadsPage() {
             {success ? (
               <Tooltip
                 title={
-                  record.crcStatus === 'CRC_SUCCESS'
+                  crcSuccess
                     ? 'CRC 校验清单已生成'
                     : record.crcStatus === 'CRC_RUNNING'
                       ? 'CRC 校验进行中'
@@ -446,6 +519,7 @@ export default function DownloadsPage() {
                 <span className="dl-btn-wrap">
                   <Button
                     size="small"
+                    className={crcSuccess ? 'dl-crc-ok-btn' : undefined}
                     icon={
                       record.crcStatus === 'CRC_RUNNING' ? <LoadingOutlined /> : <SafetyCertificateOutlined />
                     }
@@ -465,11 +539,17 @@ export default function DownloadsPage() {
                 </span>
               </Tooltip>
             ) : null}
-            {record.crcStatus === 'CRC_SUCCESS' ? (
-              <span className="dl-crc-ok">
-                <CheckCircleFilled />
+            <Tooltip title="查看本次导出的 Doris SQL（凭证已脱敏）">
+              <span className="dl-btn-wrap">
+                <Button
+                  size="small"
+                  icon={<CodeOutlined />}
+                  onClick={() => void openExportSql(record)}
+                >
+                  查看导出 SQL
+                </Button>
               </span>
-            ) : null}
+            </Tooltip>
           </div>
         );
       },
@@ -529,7 +609,7 @@ export default function DownloadsPage() {
           loading={loading}
           columns={columns}
           dataSource={tasks}
-          scroll={{ x: 1240 }}
+          scroll={{ x: 1650 }}
           pagination={{
             current: query.page,
             pageSize: query.pageSize,
@@ -699,6 +779,75 @@ export default function DownloadsPage() {
             </div>
           </div>
         )}
+      </Modal>
+
+      <Modal
+        open={Boolean(sqlModal)}
+        title={
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <CodeOutlined style={{ color: 'var(--color-primary)' }} />
+            查看导出 SQL
+            {sqlModal ? (
+              <span className="soft-label">
+                {sqlModal.task.flowName} / {sqlModal.task.nodeLabel || sqlModal.task.nodeName}
+              </span>
+            ) : null}
+          </span>
+        }
+        width={760}
+        onCancel={() => setSqlModal(null)}
+        footer={
+          <div className="dl-modal-footer">
+            <span className="soft-label">只读展示，密钥已脱敏为 ******</span>
+            <div style={{ display: 'flex', gap: 8 }}>
+              {sqlModal?.error ? (
+                <Button
+                  onClick={() => {
+                    if (sqlModal) void openExportSql(sqlModal.task);
+                  }}
+                >
+                  重新获取
+                </Button>
+              ) : null}
+              <Button
+                icon={<CopyOutlined />}
+                disabled={!sqlModal?.info?.sql}
+                onClick={() => void copySql()}
+              >
+                复制 SQL
+              </Button>
+              <Button type="primary" onClick={() => setSqlModal(null)}>
+                关闭
+              </Button>
+            </div>
+          </div>
+        }
+      >
+        {sqlModal?.loading ? (
+          <div className="dl-preparing">
+            <Spin />
+            <span>正在获取导出 SQL…</span>
+          </div>
+        ) : sqlModal?.error ? (
+          <div className="dl-progress-error">
+            <WarningOutlined /> {sqlModal.error}
+          </div>
+        ) : sqlModal?.info ? (
+          <div className="export-sql-body">
+            <div className="export-sql-meta">
+              <span>
+                格式：<b>{sqlModal.info.format || sqlModal.task.format}</b>
+              </span>
+              {isCsvExportFormat(sqlModal.info.format || sqlModal.task.format) ? (
+                <span>
+                  分隔符：<b>{describeSeparator(sqlModal.info.separator)}</b>
+                </span>
+              ) : null}
+              <span className="soft-label">导出任务：{sqlModal.info.taskId}</span>
+            </div>
+            <pre className="sql-preview export-sql-pre">{sqlModal.info.sql}</pre>
+          </div>
+        ) : null}
       </Modal>
     </div>
   );

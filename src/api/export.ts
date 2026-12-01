@@ -11,6 +11,17 @@ export type ExportFormat =
   | 'parquet'
   | 'orc';
 
+/** 支持自定义分隔符的 CSV 格式。 */
+export const CSV_EXPORT_FORMATS: ReadonlySet<string> = new Set([
+  'csv',
+  'csv_with_names',
+  'csv_with_names_and_types',
+]);
+
+export function isCsvExportFormat(format: ExportFormat | string): boolean {
+  return CSV_EXPORT_FORMATS.has(format);
+}
+
 /** 契约：导出任务状态。 */
 export type ExportStatus =
   | 'INIT'
@@ -52,7 +63,11 @@ export interface ExportTaskRecord {
   nodeName: string;
   nodeLabel?: string | null;
   format: ExportFormat | string;
+  /** CSV 导出使用的分隔符；空/缺省表示默认逗号。 */
+  separator?: string | null;
   status: ExportStatus | string;
+  /** Doris 导出进度，如 "35%"、"100%"；未知时为空。 */
+  progress?: string | null;
   shardCount: number;
   createdAt: string;
   lastDownloadAt?: string | null;
@@ -97,6 +112,15 @@ export interface CreateExportTaskResult {
   status: string;
 }
 
+export interface ExportSqlInfo {
+  taskId: string;
+  format: string;
+  /** 空/缺省表示默认逗号。 */
+  separator: string | null;
+  /** 后端已脱敏（AWS_ACCESS_KEY / AWS_SECRET_KEY 为 ******），原样展示。 */
+  sql: string;
+}
+
 function normalizeTask(raw: Record<string, unknown>): ExportTaskRecord {
   const str = (v: unknown, fallback = '') => (v == null ? fallback : String(v));
   return {
@@ -107,7 +131,10 @@ function normalizeTask(raw: Record<string, unknown>): ExportTaskRecord {
     nodeName: str(raw.nodeName ?? raw.node_name, '未命名节点'),
     nodeLabel: raw.nodeLabel == null ? (raw.node_label == null ? null : String(raw.node_label)) : String(raw.nodeLabel),
     format: str(raw.format),
+    separator: raw.separator == null || raw.separator === '' ? null : String(raw.separator),
     status: str(raw.status, 'INIT'),
+    progress:
+      raw.progress == null || raw.progress === '' ? null : String(raw.progress),
     shardCount: Number(raw.shardCount ?? raw.shard_count ?? 0) || 0,
     createdAt: str(raw.createdAt ?? raw.created_at),
     lastDownloadAt:
@@ -139,17 +166,22 @@ export async function getExportEligibility(
   };
 }
 
-/** 契约 §2：提交整表导出。 */
+/** 契约 §2：提交整表导出。separator 仅对 CSV 格式生效，空值交由后端按默认逗号处理。 */
 export async function createExportTask(
   flowId: string,
   nodeId: string,
   format: ExportFormat,
+  separator?: string | null,
 ): Promise<CreateExportTaskResult> {
-  if (USE_MOCK) return exportMock.create(flowId, nodeId, format);
-  const raw = (await http.post('/export/tasks', { flowId, nodeId, format })) as unknown as Record<
-    string,
-    unknown
-  >;
+  const effectiveSeparator =
+    isCsvExportFormat(format) && separator != null && separator !== '' ? separator : undefined;
+  if (USE_MOCK) return exportMock.create(flowId, nodeId, format, effectiveSeparator);
+  const raw = (await http.post('/export/tasks', {
+    flowId,
+    nodeId,
+    format,
+    ...(effectiveSeparator === undefined ? {} : { separator: effectiveSeparator }),
+  })) as unknown as Record<string, unknown>;
   return { id: String(raw?.id ?? ''), status: String(raw?.status ?? 'INIT') };
 }
 
@@ -204,6 +236,18 @@ export async function getExportDownloadInfo(id: string): Promise<ExportDownloadI
       url: String(f.url ?? ''),
       size: Number(f.size ?? 0) || 0,
     })),
+  };
+}
+
+/** 契约 §4.1：导出 SQL（后端已脱敏，前端原样展示）。 */
+export async function getExportSql(id: string): Promise<ExportSqlInfo> {
+  if (USE_MOCK) return exportMock.sql(id);
+  const raw = (await http.get(`/export/tasks/${id}/sql`)) as unknown as Record<string, unknown>;
+  return {
+    taskId: String(raw?.taskId ?? id),
+    format: String(raw?.format ?? ''),
+    separator: raw?.separator == null || raw.separator === '' ? null : String(raw.separator),
+    sql: String(raw?.sql ?? ''),
   };
 }
 
