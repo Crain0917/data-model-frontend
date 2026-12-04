@@ -9,6 +9,7 @@ import {
 } from '@ant-design/icons';
 import type { FieldDef, JoinConfig } from '../../../types';
 import { outputFields } from '../../../utils/dagUtils';
+import { resolvePhysicalName } from '../../../utils/fieldNaming';
 import { displayDorisType, typeTooltip } from '../../../utils/dorisType';
 import { fieldLabel } from '../../../utils/fieldLabel';
 import { DangerLine, NodeCommon, SectionTitle, WarningLine, fieldOptions, type PanelProps } from './common';
@@ -35,29 +36,76 @@ export default function JoinPanel({
   const leftFields: FieldDef[] = leftNode ? outputFields(leftNode, nodes, edges) : [];
   const rightFields: FieldDef[] = rightNode ? outputFields(rightNode, nodes, edges) : [];
   const keys = cfg.keys || [];
-  const projection = cfg.projection || [];
+  const rawProjection = cfg.projection || [];
+
+  // 与后端缺省投影保持一致：先左流全部字段，再右流全部字段，右流重名加 b_ 前缀。
+  const makeDefaultProjection = () => {
+    const conflictNames = new Set(leftFields.map((f) => f.name));
+    return [
+      ...leftFields.map((f) => ({
+        side: 'a' as const,
+        field: f.name,
+        alias: f.name,
+        keep: true,
+        type: f.type,
+        comment: '',
+      })),
+      ...rightFields.map((f) => ({
+        side: 'b' as const,
+        field: f.name,
+        alias: conflictNames.has(f.name) ? `b_${f.name}` : f.name,
+        keep: true,
+        type: f.type,
+        comment: '',
+      })),
+    ];
+  };
+  const defaultProjection = makeDefaultProjection();
+  // 投影为空但两侧输入都在时，面板直接展示计算出的缺省投影，避免出现空表。
+  const sourceProjection = rawProjection.length ? rawProjection : defaultProjection;
+
+  const projection = sourceProjection.map((proj, index) => {
+    const rawAlias = String(proj.alias || '').trim();
+    if (!rawAlias || rawAlias.toLowerCase() === proj.field.toLowerCase()) {
+      return {
+        ...proj,
+        alias: proj.field,
+        comment: proj.comment || '',
+      };
+    }
+    const autoPrefixed = proj.side === 'b' && rawAlias === `b_${proj.field}`;
+    if (autoPrefixed) {
+      return {
+        ...proj,
+        alias: rawAlias,
+        comment: proj.comment || '',
+      };
+    }
+    const resolved = resolvePhysicalName(
+      rawAlias,
+      `${node.id}|join|${index}|${proj.side}|${proj.field}`,
+      'j',
+    );
+    return {
+      ...proj,
+      alias: resolved.name,
+      comment: proj.comment || resolved.legacy || '',
+    };
+  });
 
   useEffect(() => {
     if (!leftFields.length || !rightFields.length) return;
-    if (keys.length || projection.length) return;
-    const same = leftFields.find((l) => rightFields.some((r) => r.name === l.name));
-    const conflictNames = new Set(leftFields.map((f) => f.name));
-    (onConfigSilent || onConfig)({
-      ...cfg,
-      keys: same ? [{ left: same.name, right: same.name }] : [],
-      projection: [
-        ...leftFields.map((f) => ({ side: 'a' as const, field: f.name, alias: f.name, keep: true, type: f.type })),
-        ...rightFields.map((f) => ({
-          side: 'b' as const,
-          field: f.name,
-          alias: conflictNames.has(f.name) ? `b_${f.name}` : f.name,
-          keep: true,
-          type: f.type,
-        })),
-      ],
-    });
+    const next: Partial<JoinConfig> = {};
+    // 投影与 Key 各自独立判断：任一为空就补缺省值，不因另一项已有值而跳过。
+    if (!rawProjection.length) next.projection = makeDefaultProjection();
+    if (!keys.length) {
+      const same = leftFields.find((l) => rightFields.some((r) => r.name === l.name));
+      if (same) next.keys = [{ left: same.name, right: same.name }];
+    }
+    if (!next.projection && !next.keys) return;
+    (onConfigSilent || onConfig)({ ...cfg, ...next });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [node.id, leftFields.length, rightFields.length]);
+  }, [node.id, leftFields.length, rightFields.length, keys.length, rawProjection.length]);
 
   const patch = (p: Partial<JoinConfig>) => onConfig({ ...cfg, ...p });
   const keptProjection = projection.filter((p) => p.keep);
@@ -65,7 +113,9 @@ export default function JoinPanel({
     acc[p.alias] = (acc[p.alias] || 0) + 1;
     return acc;
   }, {});
-  const dupAliases = Object.entries(aliasCount).filter(([, c]) => c > 1).map(([a]) => a);
+  const dupAliases = Object.entries(aliasCount)
+    .filter(([, c]) => c > 1)
+    .map(([a]) => keptProjection.find((p) => p.alias === a)?.comment || a);
   const output = outputFields(node, nodes, edges);
 
   if (ins.length !== 2) {
@@ -221,14 +271,14 @@ export default function JoinPanel({
           输出字段投影
         </SectionTitle>
         <div className="field-table">
-          <div className="field-row field-row--head" style={{ gridTemplateColumns: '22px 34px 1fr 88px' }}>
+          <div className="field-row field-row--head" style={{ gridTemplateColumns: '22px 34px 1fr 110px' }}>
             <span />
             <span>流</span>
             <span>源字段</span>
-            <span>输出别名</span>
+            <span>输出名称</span>
           </div>
           {projection.map((proj, index) => (
-            <div key={`${proj.side}-${proj.field}`} className="field-row" style={{ gridTemplateColumns: '22px 34px 1fr 88px' }}>
+            <div key={`${proj.side}-${proj.field}`} className="field-row" style={{ gridTemplateColumns: '22px 34px 1fr 110px' }}>
               <Checkbox
                 checked={proj.keep}
                 onChange={(e) =>
@@ -263,10 +313,11 @@ export default function JoinPanel({
               </div>
               <Input
                 size="small"
-                value={proj.alias}
+                value={proj.comment ?? ''}
+                placeholder="输出名称"
                 onChange={(e) =>
                   patch({
-                    projection: projection.map((p, i) => (i === index ? { ...p, alias: e.target.value } : p)),
+                    projection: projection.map((p, i) => (i === index ? { ...p, comment: e.target.value } : p)),
                   })
                 }
               />
@@ -278,7 +329,7 @@ export default function JoinPanel({
             同名冲突自动加前缀（b_）
           </Checkbox>
         </div>
-        {dupAliases.length ? <DangerLine>输出别名重复：{dupAliases.join('、')}，请调整后再保存。</DangerLine> : null}
+        {dupAliases.length ? <DangerLine>输出名称重复：{dupAliases.join('、')}，请调整后再保存。</DangerLine> : null}
       </div>
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>

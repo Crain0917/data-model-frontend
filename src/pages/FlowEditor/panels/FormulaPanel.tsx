@@ -9,6 +9,7 @@ import type {
   FormulaRow,
 } from '../../../types';
 import { findUpstream, outputFields } from '../../../utils/dagUtils';
+import { newPhysicalName, resolvePhysicalName } from '../../../utils/fieldNaming';
 import { toDagJson } from '../../../utils/dagJson';
 import { previewNodeSql } from '../../../api/flow';
 import { DangerLine, NodeCommon, SectionTitle, WarningLine, fieldOptions, type PanelProps } from './common';
@@ -26,7 +27,7 @@ const GRID = '128px minmax(260px, 1fr) 96px 58px 52px 96px 34px';
 const AGGREGATES = /\b(COUNT|AVG|MIN|MAX|GROUP_CONCAT|STDDEV\w*|VARIANCE|VAR_\w+|APPROX_COUNT_DISTINCT|PERCENTILE\w*|MEDIAN)\s*\(/i;
 
 interface Draft {
-  output?: string;
+  comment?: string;
   expression?: string;
   length?: number | null;
   precision?: number | null;
@@ -35,6 +36,7 @@ interface Draft {
 function blankRow(): FormulaRow {
   return {
     output: '',
+    comment: '',
     expression: '',
     returnType: 'DOUBLE',
     length: null,
@@ -42,16 +44,29 @@ function blankRow(): FormulaRow {
   };
 }
 
-function normalize(cfg: Partial<FormulaConfig>): FormulaConfig {
+function normalize(cfg: Partial<FormulaConfig>, nodeId: string): FormulaConfig {
   return {
     alias: cfg.alias || 'a',
-    formulas: ((cfg.formulas || []) as FormulaRow[]).map((row) => ({
-      output: String(row.output || ''),
-      expression: String(row.expression || ''),
-      returnType: (String(row.returnType || 'DOUBLE').toUpperCase() as FormulaReturnType) || 'DOUBLE',
-      length: row.length ?? null,
-      precision: row.precision ?? null,
-    })),
+    formulas: ((cfg.formulas || []) as FormulaRow[]).map((row) => {
+      const rawOutput = String(row.output || '');
+      const rawComment = String(row.comment || '');
+      let output = rawOutput;
+      let comment = rawComment;
+      if (rawOutput.trim() || rawComment.trim()) {
+        const seed = `${nodeId}|formula|${rawOutput}|${rawComment}`;
+        const resolved = resolvePhysicalName(rawOutput, seed, 'formula');
+        output = resolved.name;
+        comment = rawComment || resolved.legacy || '';
+      }
+      return {
+        output,
+        comment,
+        expression: String(row.expression || ''),
+        returnType: (String(row.returnType || 'DOUBLE').toUpperCase() as FormulaReturnType) || 'DOUBLE',
+        length: row.length ?? null,
+        precision: row.precision ?? null,
+      };
+    }),
   };
 }
 
@@ -73,7 +88,7 @@ export default function FormulaPanel({
   onPreviewData,
 }: PanelProps) {
   const { message } = App.useApp();
-  const cfg = normalize(node.data.config as Partial<FormulaConfig>);
+  const cfg = normalize(node.data.config as Partial<FormulaConfig>, node.id);
   const upstream = findUpstream(node.id, nodes, edges);
   const upFields: FieldDef[] = upstream ? outputFields(upstream, nodes, edges) : [];
   const rows = cfg.formulas;
@@ -129,8 +144,11 @@ export default function FormulaPanel({
       if (!keys.includes(i) || !pending[i]) return row;
       const draft = pending[i];
       const next = { ...row };
-      if (draft.output !== undefined && draft.output !== row.output) {
-        next.output = draft.output;
+      if (draft.comment !== undefined && draft.comment !== (row.comment || '')) {
+        next.comment = draft.comment;
+        if (draft.comment.trim() && !next.output) {
+          next.output = newPhysicalName('formula');
+        }
         changed = true;
       }
       if (draft.expression !== undefined && draft.expression !== row.expression) {
@@ -195,7 +213,7 @@ export default function FormulaPanel({
       const next = { ...draftsRef.current };
       if (next[index]) {
         delete next[index].expression;
-        if (next[index].output === undefined) delete next[index];
+        if (next[index].comment === undefined) delete next[index];
       }
       draftsRef.current = next;
       setDrafts(next);
@@ -216,9 +234,10 @@ export default function FormulaPanel({
     }
   };
 
-  const touched = rows.filter((r) => r.output.trim() || r.expression.trim());
-  const emptyExpression = touched.filter((r) => r.output.trim() && !r.expression.trim());
-  const complete = touched.filter((r) => r.output.trim() && r.expression.trim());
+  const displayName = (row: FormulaRow) => (row.comment || row.output || '').trim();
+  const touched = rows.filter((r) => displayName(r) || r.expression.trim());
+  const emptyExpression = touched.filter((r) => displayName(r) && !r.expression.trim());
+  const complete = touched.filter((r) => displayName(r) && r.expression.trim());
   const badDecimal = rows.filter((r) => {
     if (r.returnType !== 'DECIMAL') return false;
     const p = r.length ?? 18;
@@ -290,7 +309,7 @@ export default function FormulaPanel({
         <div className="field-table" style={{ overflowX: 'auto' }}>
           <div style={{ minWidth: 760 }}>
             <div className="field-row field-row--head" style={{ gridTemplateColumns: GRID }}>
-              <span>输出字段名</span>
+              <span>输出名称</span>
               <span>表达式</span>
               <span>返回类型</span>
               <span>长度</span>
@@ -306,9 +325,9 @@ export default function FormulaPanel({
                 <div key={index} className="field-row" style={{ gridTemplateColumns: GRID, alignItems: 'start' }}>
                   <Input
                     size="small"
-                    value={draft?.output ?? row.output}
-                    placeholder="新字段名"
-                    onChange={(e) => setDraft(index, { output: e.target.value })}
+                    value={draft?.comment ?? row.comment ?? ''}
+                    placeholder="新列名称"
+                    onChange={(e) => setDraft(index, { comment: e.target.value })}
                     onBlur={() => commitRow(index)}
                     onKeyDown={(e) => onCtrlEnter(e, index)}
                   />
@@ -383,21 +402,21 @@ export default function FormulaPanel({
         {!rows.length ? <WarningLine>尚未配置任何公式，节点将原样透传上游字段。</WarningLine> : null}
         {emptyExpression.length ? (
           <WarningLine>
-            存在空表达式：{emptyExpression.map((r) => r.output.trim()).join('、')}
+            存在空表达式：{emptyExpression.map((r) => displayName(r)).join('、')}
           </WarningLine>
         ) : null}
         {badDecimal.length ? (
           <DangerLine>
-            DECIMAL 精度非法：{badDecimal.map((r) => r.output || '未命名').join('、')}（总位数 1–38，小数位 0–总位数）
+            DECIMAL 精度非法：{badDecimal.map((r) => r.comment || r.output || '未命名').join('、')}（总位数 1–38，小数位 0–总位数）
           </DangerLine>
         ) : null}
         {badLength.length ? (
           <DangerLine>
-            STRING 长度非法：{badLength.map((r) => r.output || '未命名').join('、')}（1–65535）
+            STRING 长度非法：{badLength.map((r) => r.comment || r.output || '未命名').join('、')}（1–65535）
           </DangerLine>
         ) : null}
         {duplicateOuts.length ? (
-          <DangerLine>输出字段重名：{duplicateOuts.join('、')}，请修改输出字段名。</DangerLine>
+          <DangerLine>输出字段重名：{duplicateOuts.join('、')}，请调整输出名称。</DangerLine>
         ) : null}
         {unknownRefs.length ? (
           <DangerLine>公式引用了不存在的字段：{unknownRefs.join('、')}</DangerLine>

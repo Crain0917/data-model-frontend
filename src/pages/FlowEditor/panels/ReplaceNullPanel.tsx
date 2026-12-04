@@ -1,7 +1,14 @@
-import { Button, Input, Select } from 'antd';
+import { Button, Checkbox, Input, Select } from 'antd';
 import { DeleteOutlined, PlusOutlined, TableOutlined } from '@ant-design/icons';
-import type { FieldDef, NullStrategy, ReplaceNullConfig, ReplaceNullRule } from '../../../types';
+import type {
+  FieldDef,
+  NullMatchMode,
+  NullStrategy,
+  ReplaceNullConfig,
+  ReplaceNullRule,
+} from '../../../types';
 import { findUpstream, isNumericType, outputFields, sourceDialectOf } from '../../../utils/dagUtils';
+import { newPhysicalName, resolvePhysicalName } from '../../../utils/fieldNaming';
 import { displayDorisType, typeTooltip } from '../../../utils/dorisType';
 import {
   DangerLine,
@@ -22,24 +29,51 @@ const STRATEGIES: Array<{ value: NullStrategy; label: string; hint: string }> = 
   { value: 'MODE', label: '众数', hint: '并列取最小值' },
 ];
 
-const GRID = '132px 90px 100px 100px 104px 30px';
+const GRID = '120px 82px 108px 100px 100px 44px 100px 30px';
 
-function normalize(cfg: Partial<ReplaceNullConfig>): ReplaceNullConfig {
+const MATCH_OPTIONS: Array<{ value: NullMatchMode; label: string }> = [
+  { value: 'NULL', label: '缺失值(NULL)' },
+  { value: 'EMPTY', label: '空字符串' },
+  { value: 'BOTH', label: '两者' },
+];
+
+function normalizeMatch(value: unknown): NullMatchMode {
+  const mode = String(value || 'NULL').toUpperCase();
+  return mode === 'EMPTY' || mode === 'BOTH' ? mode : 'NULL';
+}
+
+function normalize(cfg: Partial<ReplaceNullConfig>, nodeId: string): ReplaceNullConfig {
   return {
     alias: cfg.alias || 'a',
     rules: (cfg.rules || [])
-      .map((r) => ({
-        field: String(r.field || ''),
-        strategy: (String(r.strategy || 'VALUE').toUpperCase() as NullStrategy) || 'VALUE',
-        value: r.value == null ? '' : String(r.value),
-        output: r.output == null ? '' : String(r.output),
-      }))
+      .map((r) => {
+        const field = String(r.field || '');
+        const rawOutput = String(r.output ?? '').trim();
+        const rawComment = String(r.comment || '');
+        const match = normalizeMatch(r.match);
+        // EMPTY / BOTH 只对自定义值有意义，MAX/MIN/AVG 等统计仅在缺失值场景下有效。
+        const rawStrategy = (String(r.strategy || 'VALUE').toUpperCase() as NullStrategy) || 'VALUE';
+        const strategy: NullStrategy = match === 'NULL' ? rawStrategy : 'VALUE';
+        const isNew = rawOutput && rawOutput.toLowerCase() !== field.toLowerCase();
+        if (!isNew) {
+          return { field, match, strategy, value: r.value == null ? '' : String(r.value), output: rawOutput === field ? field : '', comment: rawComment };
+        }
+        const resolved = resolvePhysicalName(rawOutput, `${nodeId}|repl|${field}|${rawOutput}`, 'repl');
+        return {
+          field,
+          match,
+          strategy,
+          value: r.value == null ? '' : String(r.value),
+          output: resolved.name,
+          comment: rawComment || resolved.legacy || '',
+        };
+      })
       .filter((r) => r.field),
   };
 }
 
 function blankRule(field: string): ReplaceNullRule {
-  return { field, strategy: 'VALUE', value: '', output: '' };
+  return { field, match: 'NULL', strategy: 'VALUE', value: '', output: '', comment: '' };
 }
 
 export default function ReplaceNullPanel({
@@ -53,7 +87,7 @@ export default function ReplaceNullPanel({
   onPreviewData,
   dataSources,
 }: PanelProps) {
-  const cfg = normalize(node.data.config as Partial<ReplaceNullConfig>);
+  const cfg = normalize(node.data.config as Partial<ReplaceNullConfig>, node.id);
   const upstream = findUpstream(node.id, nodes, edges);
   const upFields: FieldDef[] = upstream ? outputFields(upstream, nodes, edges) : [];
   const rules = cfg.rules;
@@ -82,6 +116,11 @@ export default function ReplaceNullPanel({
     const numeric = isNumericType(type);
     const row = rules[index];
     updateRule(index, { field, strategy: numeric ? row.strategy : 'VALUE' });
+  };
+
+  const changeMatch = (index: number, match: NullMatchMode) => {
+    // 空字符串/两者只能配「自定义值」，统计策略仅对 NULL 生效。
+    updateRule(index, match === 'NULL' ? { match } : { match, strategy: 'VALUE' });
   };
 
   const duplicateFields = (() => {
@@ -136,17 +175,19 @@ export default function ReplaceNullPanel({
           替换规则
         </SectionTitle>
         <div className="form-hint" style={{ marginBottom: 6 }}>
-          只替换 NULL；NULL 即缺失值。输出名留空或等于源字段表示原地替换，填其他名字则保留原字段并在末尾追加新列。类型列为 Doris 归一化类型。
+          匹配「缺失值(NULL)」只替换 NULL；「空字符串」替换 ''；「两者」同时替换两者。空字符串/两者只能使用「自定义值」，统计策略仅适用于 NULL。不勾选「新列」表示原地替换；勾选后保留原字段并在末尾追加新列，物理列名由系统生成。类型列为 Doris 归一化类型。
         </div>
 
         <div className="field-table" style={{ overflowX: 'auto' }}>
-          <div style={{ minWidth: 560 }}>
+          <div style={{ minWidth: 760 }}>
             <div className="field-row field-row--head" style={{ gridTemplateColumns: GRID }}>
               <span>字段</span>
               <span>类型</span>
+              <span>匹配</span>
               <span>策略</span>
               <span>替换值</span>
-              <span>输出列名</span>
+              <span>新列</span>
+              <span>输出名称</span>
               <span />
             </div>
             {rules.length === 0 ? (
@@ -160,7 +201,10 @@ export default function ReplaceNullPanel({
               const shownType = displayDorisType(type, dialect);
               const rawType = field?.sourceType || field?.type;
               const numeric = isNumericType(type);
-              const strategies = numeric ? STRATEGIES : STRATEGIES.filter((s) => s.value === 'VALUE');
+              const strategies =
+                numeric && row.match === 'NULL'
+                  ? STRATEGIES
+                  : STRATEGIES.filter((s) => s.value === 'VALUE');
               return (
                 <div
                   key={`${row.field}-${index}`}
@@ -181,6 +225,13 @@ export default function ReplaceNullPanel({
                   </span>
                   <Select
                     size="small"
+                    value={row.match || 'NULL'}
+                    style={{ width: '100%' }}
+                    options={MATCH_OPTIONS}
+                    onChange={(v) => changeMatch(index, v)}
+                  />
+                  <Select
+                    size="small"
                     value={row.strategy}
                     style={{ width: '100%' }}
                     options={strategies.map((s) => ({ value: s.value, label: s.label }))}
@@ -193,11 +244,23 @@ export default function ReplaceNullPanel({
                     disabled={row.strategy !== 'VALUE'}
                     onChange={(e) => updateRule(index, { value: e.target.value })}
                   />
+                  <div style={{ textAlign: 'center' }}>
+                    <Checkbox
+                      checked={Boolean(row.output) && row.output.toLowerCase() !== row.field.toLowerCase()}
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          updateRule(index, { output: newPhysicalName('repl') });
+                        } else {
+                          updateRule(index, { output: '' });
+                        }
+                      }}
+                    />
+                  </div>
                   <Input
                     size="small"
-                    value={row.output}
-                    placeholder={row.field || '原地替换'}
-                    onChange={(e) => updateRule(index, { output: e.target.value })}
+                    value={row.comment ?? ''}
+                    placeholder={field?.comment || row.field || '原地替换'}
+                    onChange={(e) => updateRule(index, { comment: e.target.value })}
                   />
                   <Button
                     size="small"
@@ -213,8 +276,9 @@ export default function ReplaceNullPanel({
         </div>
 
         <div className="form-hint" style={{ marginTop: 6, lineHeight: 1.7 }}>
-          只替换 NULL；NULL 即缺失值。统计值由后端 CTE 预计算（一次扫描上游非空数据，聚合基准是替换前的数据），
-          空表统计值为 NULL。AVG / MEDIAN 输出 DOUBLE；MAX / MIN / MODE 保持字段归一化类型。非数字字段只支持「自定义值」。
+          「匹配」决定命中缺失值(NULL)、空字符串还是两者；旧配置默认按缺失值处理。统计值由后端 CTE 预计算
+          （一次扫描上游数据，聚合基准是替换前的数据），空表统计值为 NULL。AVG / MEDIAN 输出 DOUBLE；
+          MAX / MIN / MODE 保持字段归一化类型。非数字字段、空字符串或两者匹配只支持「自定义值」。
         </div>
 
         {!rules.length ? <WarningLine>尚未配置任何替换规则。</WarningLine> : null}

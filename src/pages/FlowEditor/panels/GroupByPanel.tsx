@@ -12,6 +12,7 @@ import {
   outputFields,
   OPERATOR_OPTIONS,
 } from '../../../utils/dagUtils';
+import { newPhysicalName, resolvePhysicalName } from '../../../utils/fieldNaming';
 import { DangerLine, NodeCommon, SectionTitle, WarningLine, fieldOptions, type PanelProps } from './common';
 import SqlPreview from './SqlPreview';
 
@@ -46,16 +47,66 @@ export default function GroupByPanel({
   const cfg = node.data.config as GroupByConfig;
   const upstream = findUpstream(node.id, nodes, edges);
   const upFields: FieldDef[] = upstream ? outputFields(upstream, nodes, edges) : [];
-  const groups = cfg.groups || [];
-  const aggregates = cfg.aggregates || [];
+  const rawGroups = cfg.groups || [];
+  const rawAggregates = cfg.aggregates || [];
   const having = cfg.having || [];
+
+  const groups = rawGroups.map((group, index) => {
+    const rawAlias = String(group.alias || '').trim();
+    if (!rawAlias || rawAlias.toLowerCase() === group.field.toLowerCase()) {
+      return {
+        ...group,
+        alias: group.field,
+        comment: group.comment || '',
+      };
+    }
+    const resolved = resolvePhysicalName(
+      rawAlias,
+      `${node.id}|group|${index}|${group.field}`,
+      'grp',
+    );
+    return {
+      ...group,
+      alias: resolved.name,
+      comment: group.comment || resolved.legacy || '',
+    };
+  });
+
+  const aggregates = rawAggregates.map((agg, index) => {
+    const rawAlias = String(agg.alias || '').trim();
+    if (!rawAlias) {
+      const resolved = resolvePhysicalName(
+        '',
+        `${node.id}|agg|${index}|${agg.field}|${agg.func}`,
+        'agg',
+      );
+      return { ...agg, alias: resolved.name, comment: agg.comment || '' };
+    }
+    const resolved = resolvePhysicalName(
+      rawAlias,
+      `${node.id}|agg|${index}|${agg.field}|${agg.func}|${rawAlias}`,
+      'agg',
+    );
+    return {
+      ...agg,
+      alias: resolved.name,
+      comment: agg.comment || resolved.legacy || '',
+    };
+  });
 
   useEffect(() => {
     if (!upFields.length) return;
-    if (!groups.length && !aggregates.length) {
+    if (!rawGroups.length && !rawAggregates.length) {
       (onConfigSilent || onConfig)({
         ...cfg,
-        groups: [{ field: upFields[0].name, alias: upFields[0].name, type: upFields[0].type }],
+        groups: [
+          {
+            field: upFields[0].name,
+            alias: upFields[0].name,
+            type: upFields[0].type,
+            comment: '',
+          },
+        ],
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -63,8 +114,12 @@ export default function GroupByPanel({
 
   const patch = (p: Partial<GroupByConfig>) => onConfig({ ...cfg, ...p });
   const havingFields: FieldDef[] = [
-    ...groups.map((g) => ({ name: g.alias || g.field, type: g.type || 'VARCHAR' })),
-    ...aggregates.map((a) => ({ name: a.alias || `${a.func.toLowerCase()}_${a.field}`, type: a.type || 'DOUBLE' })),
+    ...groups.map((g) => ({ name: g.alias || g.field, type: g.type || 'VARCHAR', comment: g.comment })),
+    ...aggregates.map((a) => ({
+      name: a.alias || `${a.func.toLowerCase()}_${a.field}`,
+      type: a.type || 'DOUBLE',
+      comment: a.comment,
+    })),
   ];
   const badHaving = having.filter((h) => h.left && !havingFields.some((f) => f.name === h.left));
 
@@ -127,18 +182,25 @@ export default function GroupByPanel({
                     const src = upFields.find((f) => f.name === v);
                     patch({
                       groups: groups.map((g, i) =>
-                        i === index ? { field: v, alias: g.alias === g.field ? v : g.alias, type: src?.type } : g,
+                        i === index
+                          ? {
+                              field: v,
+                              alias: !g.alias || g.alias === g.field ? v : g.alias,
+                              type: src?.type,
+                              comment: g.comment || '',
+                            }
+                          : g,
                       ),
                     });
                   }}
                 />
                 <Input
                   size="small"
-                  value={group.alias}
-                  placeholder="别名"
-                  style={{ width: 96 }}
+                  value={group.comment ?? ''}
+                  placeholder={upFields.find((f) => f.name === group.field)?.comment || group.field || '输出名称'}
+                  style={{ width: 110 }}
                   onChange={(e) =>
-                    patch({ groups: groups.map((g, i) => (i === index ? { ...g, alias: e.target.value } : g)) })
+                    patch({ groups: groups.map((g, i) => (i === index ? { ...g, comment: e.target.value } : g)) })
                   }
                 />
                 <Button
@@ -175,14 +237,20 @@ export default function GroupByPanel({
               size="small"
               type="text"
               icon={<PlusOutlined />}
-              onClick={() =>
+              onClick={() => {
+                const src = upFields[0];
                 patch({
                   aggregates: [
                     ...aggregates,
-                    { field: upFields[0]?.name || '', func: 'SUM', alias: '' },
+                    {
+                      field: src?.name || '',
+                      func: 'SUM',
+                      alias: src ? newPhysicalName('agg') : '',
+                      comment: '',
+                    },
                   ],
-                })
-              }
+                });
+              }}
             >
               加聚合
             </Button>
@@ -191,71 +259,98 @@ export default function GroupByPanel({
           聚合字段
         </SectionTitle>
         {aggregates.length === 0 ? <div className="form-hint">暂无聚合字段。</div> : null}
-        {aggregates.map((agg, index) => (
-          <div
-            key={index}
-            style={{
-              border: '1px solid var(--border)',
-              borderRadius: 8,
-              padding: 8,
-              marginBottom: 8,
-              background: 'var(--bg-subtle)',
-            }}
-          >
-            <div style={{ display: 'flex', gap: 5 }}>
-              <Select
-                size="small"
-                showSearch
-                value={agg.field || undefined}
-                placeholder="源字段"
-                style={{ flex: 1, minWidth: 0 }}
-                options={fieldOptions(upFields)}
-                onChange={(v) => {
-                  const src = upFields.find((f) => f.name === v);
-                  patch({
-                    aggregates: aggregates.map((a, i) =>
-                      i === index ? { ...a, field: v, type: aggType(a.func, src?.type) } : a,
-                    ),
-                  });
-                }}
-              />
-              <Select
-                size="small"
-                value={agg.func}
-                style={{ width: 120 }}
-                options={FUNCS}
-                onChange={(v) => {
-                  const src = upFields.find((f) => f.name === agg.field);
-                  patch({
-                    aggregates: aggregates.map((a, i) =>
-                      i === index ? { ...a, func: v, type: aggType(v, src?.type) } : a,
-                    ),
-                  });
-                }}
-              />
-              <Button
-                size="small"
-                type="text"
-                danger
-                icon={<DeleteOutlined />}
-                onClick={() => patch({ aggregates: aggregates.filter((_, i) => i !== index) })}
-              />
+        {aggregates.length ? (
+          <div className="field-table">
+            <div className="field-row field-row--head" style={{ gridTemplateColumns: 'minmax(0,1.05fr) 156px 72px minmax(0,1fr) 24px' }}>
+              <span>聚合字段</span>
+              <span>聚合函数</span>
+              <span>字段类型</span>
+              <span>输出名称</span>
+              <span />
             </div>
-            <div style={{ display: 'flex', gap: 6, marginTop: 6, alignItems: 'center' }}>
-              <Input
-                size="small"
-                value={agg.alias}
-                placeholder={`${agg.func.toLowerCase()}_${agg.field || 'field'}`}
-                onChange={(e) =>
-                  patch({
-                    aggregates: aggregates.map((a, i) => (i === index ? { ...a, alias: e.target.value } : a)),
-                  })
-                }
-              />
-              <span className="mini-tag">{agg.type || aggType(agg.func)}</span>
-            </div>
+            {aggregates.map((agg, index) => (
+              <div
+                key={index}
+                className="field-row"
+                style={{ gridTemplateColumns: 'minmax(0,1.05fr) 156px 72px minmax(0,1fr) 24px' }}
+              >
+                <Select
+                  size="small"
+                  showSearch
+                  value={agg.field || undefined}
+                  placeholder="源字段"
+                  style={{ width: '100%', minWidth: 0 }}
+                  options={fieldOptions(upFields)}
+                  onChange={(v) => {
+                    const src = upFields.find((f) => f.name === v);
+                    patch({
+                      aggregates: aggregates.map((a, i) =>
+                        i === index
+                          ? {
+                              ...a,
+                              field: v,
+                              type: aggType(a.func, src?.type),
+                              alias: a.alias || newPhysicalName('agg'),
+                            }
+                          : a,
+                      ),
+                    });
+                  }}
+                />
+                <Select
+                  size="small"
+                  value={agg.func}
+                  style={{ width: '100%', minWidth: 0 }}
+                  options={FUNCS}
+                  onChange={(v) => {
+                    const src = upFields.find((f) => f.name === agg.field);
+                    patch({
+                      aggregates: aggregates.map((a, i) =>
+                        i === index
+                          ? {
+                              ...a,
+                              func: v,
+                              type: aggType(v, src?.type),
+                              alias: a.alias || newPhysicalName('agg'),
+                            }
+                          : a,
+                      ),
+                    });
+                  }}
+                />
+                <span className="mini-tag" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {agg.type || aggType(agg.func)}
+                </span>
+                <Input
+                  size="small"
+                  value={agg.comment ?? ''}
+                  placeholder={`${agg.func.toLowerCase()}_${agg.field || 'field'}`}
+                  style={{ width: '100%', minWidth: 0 }}
+                  onChange={(e) =>
+                    patch({
+                      aggregates: aggregates.map((a, i) =>
+                        i === index
+                          ? {
+                              ...a,
+                              comment: e.target.value,
+                              alias: a.alias || newPhysicalName('agg'),
+                            }
+                          : a,
+                      ),
+                    })
+                  }
+                />
+                <Button
+                  size="small"
+                  type="text"
+                  danger
+                  icon={<DeleteOutlined />}
+                  onClick={() => patch({ aggregates: aggregates.filter((_, i) => i !== index) })}
+                />
+              </div>
+            ))}
           </div>
-        ))}
+        ) : null}
       </div>
 
       <div className="form-section">
@@ -275,11 +370,20 @@ export default function GroupByPanel({
         </SectionTitle>
         {having.length === 0 ? <div className="form-hint">暂无 HAVING 条件。</div> : null}
         {having.map((cond, index) => (
-          <div key={index} style={{ display: 'flex', gap: 5, marginBottom: 6, alignItems: 'center' }}>
+          <div
+            key={index}
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '80px minmax(0,1.2fr) 96px minmax(0,1.1fr) 24px',
+              gap: 5,
+              marginBottom: 6,
+              alignItems: 'center',
+            }}
+          >
             <Select
               size="small"
               value={cond.logic}
-              style={{ width: 58 }}
+              style={{ width: '100%' }}
               onChange={(v) =>
                 patch({ having: having.map((c, i) => (i === index ? { ...c, logic: v } : c)) })
               }
@@ -292,7 +396,7 @@ export default function GroupByPanel({
               size="small"
               value={cond.left || undefined}
               placeholder="字段"
-              style={{ flex: 1, minWidth: 0 }}
+              style={{ width: '100%', minWidth: 0 }}
               options={fieldOptions(havingFields)}
               onChange={(v) =>
                 patch({ having: having.map((c, i) => (i === index ? { ...c, left: v } : c)) })
@@ -301,7 +405,7 @@ export default function GroupByPanel({
             <Select
               size="small"
               value={cond.op}
-              style={{ width: 92 }}
+              style={{ width: '100%' }}
               options={OPERATOR_OPTIONS}
               onChange={(v) =>
                 patch({ having: having.map((c, i) => (i === index ? { ...c, op: v } : c)) })
@@ -310,7 +414,8 @@ export default function GroupByPanel({
             <Input
               size="small"
               value={cond.right}
-              style={{ width: 76 }}
+              placeholder="比较值"
+              style={{ width: '100%', minWidth: 0 }}
               onChange={(e) =>
                 patch({ having: having.map((c, i) => (i === index ? { ...c, right: e.target.value } : c)) })
               }

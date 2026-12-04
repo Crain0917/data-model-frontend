@@ -284,7 +284,7 @@ export default function FlowEditorPage() {
               name: c.name,
               type: c.type,
               ...(c.sourceType ? { sourceType: c.sourceType } : {}),
-              ...(c.comment ? { comment: c.comment } : {}),
+              comment: c.comment || c.name,
             })),
           },
           label,

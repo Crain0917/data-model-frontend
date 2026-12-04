@@ -11,5 +11,5 @@ export function fieldLabel(field: LabeledField | null | undefined): string {
   if (!field) return '';
   const name = field.name ?? '';
   const comment = (field.comment || '').trim();
-  return comment ? `${comment}(${name})` : name;
+  return comment && comment !== name ? `${comment}(${name})` : name;
 }

@@ -19,6 +19,7 @@ import {
 } from '@ant-design/icons';
 import type { FieldDef, LlmConfig, LlmInputVariable } from '../../../types';
 import { DEFAULT_LLM_PROMPT, findUpstream, outputFields } from '../../../utils/dagUtils';
+import { newPhysicalName, resolvePhysicalName } from '../../../utils/fieldNaming';
 import { blockingIssues } from '../../../utils/validation';
 import {
   deleteLlmKey,
@@ -39,11 +40,20 @@ import {
 const RESERVED_VARS = ['enum_list', 'fallback', 'input_text'];
 const VAR_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-function normalize(cfg: Partial<LlmConfig>): LlmConfig {
+function normalize(cfg: Partial<LlmConfig>, nodeId: string): LlmConfig {
   const num = (value: unknown, fallback: number) => {
     const n = Number(value);
     return Number.isFinite(n) ? n : fallback;
   };
+  const rawOutput = String(cfg.outputField ?? '');
+  const rawComment = String(cfg.outputComment ?? '');
+  let outputField = rawOutput;
+  let outputComment = rawComment;
+  if (rawOutput.trim() || rawComment.trim()) {
+    const resolved = resolvePhysicalName(rawOutput, `${nodeId}|llm|out|${rawOutput}`, 'llm');
+    outputField = resolved.name;
+    outputComment = rawComment || resolved.legacy || rawOutput;
+  }
   const inputFields = (cfg.inputFields || []).map((v) => String(v ?? '')).filter(Boolean);
   const rawVars = (cfg.inputVariables || []).map((v) => ({
     field: String(v?.field ?? '').trim(),
@@ -61,7 +71,8 @@ function normalize(cfg: Partial<LlmConfig>): LlmConfig {
     alias: cfg.alias || 'a',
     inputFields,
     inputVariables,
-    outputField: String(cfg.outputField ?? ''),
+    outputField,
+    outputComment,
     enumValues: (cfg.enumValues || []).map((v) => String(v ?? '')),
     batchRows: Math.max(1, Math.min(200, Math.round(num(cfg.batchRows, 20)))),
     endpoint: String(cfg.endpoint ?? ''),
@@ -96,7 +107,7 @@ export default function LlmPanel({
   onPreviewData,
 }: PanelProps) {
   const { message, modal } = App.useApp();
-  const cfg = normalize(node.data.config as Partial<LlmConfig>);
+  const cfg = normalize(node.data.config as Partial<LlmConfig>, node.id);
   const rows = cfg.inputVariables;
   const upstream = findUpstream(node.id, nodes, edges);
   const upFields: FieldDef[] = upstream ? outputFields(upstream, nodes, edges) : [];
@@ -579,16 +590,21 @@ export default function LlmPanel({
           </div>
           <div style={{ flex: '1 1 220px', minWidth: 0 }}>
             <div className="form-hint" style={{ marginBottom: 4 }}>
-              输出新字段名称 <span style={{ color: 'var(--danger)' }}>*</span>
+              输出名称 <span style={{ color: 'var(--danger)' }}>*</span>
             </div>
             <Input
               size="small"
-              value={cfg.outputField}
-              placeholder="例如 standard_status"
-              onChange={(e) => patch({ outputField: e.target.value })}
+              value={cfg.outputComment ?? ''}
+              placeholder="例如 标准状态"
+              onChange={(e) =>
+                patch({
+                  outputComment: e.target.value,
+                  ...(cfg.outputField ? {} : { outputField: newPhysicalName('llm') }),
+                })
+              }
             />
             <div className="form-hint" style={{ marginTop: 4 }}>
-              字符串类型；追加一列，原有上游字段全部保留。
+              字符串类型；追加一列，原有上游字段全部保留，物理列名由系统生成。
             </div>
           </div>
         </div>

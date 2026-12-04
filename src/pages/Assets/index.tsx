@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type DragEvent, type Key } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type Key } from 'react';
 import {
   Alert,
   App,
@@ -134,6 +134,19 @@ export default function AssetsPage() {
   const [dropCatalogId, setDropCatalogId] = useState<string | null>(null);
   const [tableDragOver, setTableDragOver] = useState(false);
   const [importing, setImporting] = useState(false);
+
+  // 表格区域高度：用于把横向滚动条固定在表格容器底部，表体内部纵向滚动。
+  const tableBodyRef = useRef<HTMLDivElement>(null);
+  const [tableBodyHeight, setTableBodyHeight] = useState(0);
+  useEffect(() => {
+    const el = tableBodyRef.current;
+    if (!el) return;
+    const measure = () => setTableBodyHeight(el.clientHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   const selectedCatalog = catalogs.find((c) => c.id === selectedCatalogId) || null;
 
@@ -659,7 +672,7 @@ export default function AssetsPage() {
                 </Tooltip>
               </Space>
             </div>
-            <div className="assets-panel-body assets-table-body">
+            <div className="assets-panel-body assets-table-body" ref={tableBodyRef}>
               {!selectedCatalogId && !catalogsLoading ? (
                 <EmptyState
                   icon={<ApartmentOutlined />}
@@ -686,7 +699,7 @@ export default function AssetsPage() {
                   columns={columns}
                   dataSource={tables}
                   pagination={false}
-                  scroll={{ x: 1025 }}
+                  scroll={{ x: 1025, y: tableBodyHeight > 0 ? Math.max(120, tableBodyHeight - 48) : undefined }}
                   onRow={(record) => ({
                     onClick: () => setDrawerTableId(record.id),
                     style: { cursor: 'pointer' },

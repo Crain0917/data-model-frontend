@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Button, Input, InputNumber, Select } from 'antd';
 import { DeleteOutlined, PlusOutlined, TableOutlined } from '@ant-design/icons';
 import type {
@@ -17,15 +18,17 @@ import {
   type CalcOpMeta,
 } from '../../../utils/calcOps';
 import { findUpstream, outputFields } from '../../../utils/dagUtils';
+import { resolvePhysicalName } from '../../../utils/fieldNaming';
 import { DangerLine, NodeCommon, SectionTitle, WarningLine, fieldOptions, type PanelProps } from './common';
 import SqlPreview from './SqlPreview';
 
 const OP_GROUPS = calcOpGroups();
-const GRID = '118px 168px 116px 168px 168px 100px 58px 52px 32px';
+const GRID = '118px 168px 116px 176px 176px 100px 58px 52px 32px';
 
 function blankRow(): CalculatorRow {
   return {
     output: '',
+    comment: '',
     operation: 'ADD',
     fieldA: '',
     fieldB: '',
@@ -40,11 +43,22 @@ function blankRow(): CalculatorRow {
   };
 }
 
-function normalizeRow(row: Partial<CalculatorRow>): CalculatorRow {
+function normalizeRow(row: Partial<CalculatorRow>, nodeId: string): CalculatorRow {
   const op = calcOp(row.operation as string);
   const returnType = String(row.returnType || op.defaultReturn).toUpperCase() as CalcReturnType;
+  const rawOutput = String(row.output || '');
+  const rawComment = String(row.comment || '');
+  // comment 只保存用户填写的展示名；留空即传空，物理列名交由后端生成。
+  // 物理 output 仅在用户填写了名称时于内部推导，用于前端字段推导，绝不回填到输入框。
+  let output = '';
+  const comment = rawComment;
+  if (rawComment.trim()) {
+    const seed = `${nodeId}|calc|${rawOutput}|${rawComment}|${row.operation}|${row.fieldA}|${row.fieldB}`;
+    output = resolvePhysicalName(rawOutput, seed, 'calc').name;
+  }
   return {
-    output: String(row.output || ''),
+    output,
+    comment,
     operation: op.value,
     fieldA: String(row.fieldA || ''),
     fieldB: String(row.fieldB || ''),
@@ -59,10 +73,12 @@ function normalizeRow(row: Partial<CalculatorRow>): CalculatorRow {
   };
 }
 
-function normalize(cfg: Partial<CalculatorConfig>): CalculatorConfig {
+function normalize(cfg: Partial<CalculatorConfig>, nodeId: string): CalculatorConfig {
   return {
     alias: cfg.alias || 'a',
-    calculations: ((cfg.calculations || []) as Partial<CalculatorRow>[]).map(normalizeRow),
+    calculations: ((cfg.calculations || []) as Partial<CalculatorRow>[]).map((row) =>
+      normalizeRow(row, nodeId),
+    ),
   };
 }
 
@@ -109,6 +125,7 @@ function opDefaults(row: CalculatorRow, value: CalcOperation): Partial<Calculato
 function isTouched(row: CalculatorRow): boolean {
   return Boolean(
     String(row.output || '').trim() ||
+      String(row.comment || '').trim() ||
       String(row.fieldA || '').trim() ||
       String(row.fieldB || '').trim() ||
       String(row.fieldC || '').trim() ||
@@ -123,15 +140,27 @@ export default function CalculatorPanel({
   edges,
   flowId,
   onConfig,
+  onConfigSilent,
   onMeta,
   onPreviewSql,
   onPreviewData,
 }: PanelProps) {
-  const cfg = normalize(node.data.config as Partial<CalculatorConfig>);
+  const cfg = normalize(node.data.config as Partial<CalculatorConfig>, node.id);
   const upstream = findUpstream(node.id, nodes, edges);
   const upFields: FieldDef[] = upstream ? outputFields(upstream, nodes, edges) : [];
   const rows = cfg.calculations;
   const options = fieldOptions(upFields);
+
+  const namingSignature = (list: CalculatorRow[]) =>
+    JSON.stringify(list.map((r) => [String(r.output || ''), String(r.comment || '')]));
+
+  // 物理 output 只在内部维护：名称非空时静默归一化，失败也不显示；留空则保持为空交给后端。
+  useEffect(() => {
+    const rawRows = ((node.data.config as Partial<CalculatorConfig>)?.calculations || []) as CalculatorRow[];
+    if (namingSignature(rawRows) === namingSignature(rows)) return;
+    (onConfigSilent || onConfig)({ ...cfg, calculations: rows });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [node.id, namingSignature(rows)]);
 
   const patch = (p: Partial<CalculatorConfig>) => onConfig({ ...cfg, ...p });
   const updateRow = (index: number, p: Partial<CalculatorRow>) => {
@@ -235,7 +264,7 @@ export default function CalculatorPanel({
           <Select
             size="small"
             value={mode}
-            style={{ width: 54, flex: '0 0 54px' }}
+            style={{ width: 70, flex: '0 0 70px' }}
             options={[
               { value: 'FIELD', label: '字段' },
               { value: 'LITERAL', label: '常量' },
@@ -297,9 +326,9 @@ export default function CalculatorPanel({
         </SectionTitle>
 
         <div className="field-table" style={{ overflowX: 'auto' }}>
-          <div style={{ minWidth: 1010 }}>
+          <div style={{ minWidth: 1034 }}>
             <div className="field-row field-row--head" style={{ gridTemplateColumns: GRID }}>
-              <span>输出字段名</span>
+              <span>输出名称</span>
               <span>运算</span>
               <span>字段 A</span>
               <span>字段 B / 常量</span>
@@ -319,9 +348,13 @@ export default function CalculatorPanel({
                   <div className="field-row" style={{ gridTemplateColumns: GRID, alignItems: 'start' }}>
                     <Input
                       size="small"
-                      value={row.output}
-                      placeholder="新字段名"
-                      onChange={(e) => updateRow(index, { output: e.target.value })}
+                      value={row.comment ?? ''}
+                      placeholder="新列名称"
+                      onChange={(e) => {
+                        const comment = e.target.value;
+                        // 清空即传空：物理名由后端生成，这里不自动回填系统名称。
+                        updateRow(index, comment.trim() ? { comment } : { comment: '', output: '' });
+                      }}
                     />
                     <Select
                       size="small"
@@ -429,11 +462,11 @@ export default function CalculatorPanel({
         ) : null}
         {badDecimal.length ? (
           <DangerLine>
-            DECIMAL 精度非法：{badDecimal.map((r) => r.output || '未命名').join('、')}（总位数 1–38，小数位 0–总位数）
+            DECIMAL 精度非法：{badDecimal.map((r) => r.comment || r.output || '未命名').join('、')}（总位数 1–38，小数位 0–总位数）
           </DangerLine>
         ) : null}
         {duplicateOuts.length ? (
-          <DangerLine>输出字段重名：{duplicateOuts.join('、')}，请修改输出字段名。</DangerLine>
+          <DangerLine>输出字段重名：{duplicateOuts.join('、')}，请调整输出名称。</DangerLine>
         ) : null}
       </div>
 

@@ -2,6 +2,7 @@ import { Button, Input, InputNumber, Select, Switch } from 'antd';
 import { DeleteOutlined, PlusOutlined, TableOutlined } from '@ant-design/icons';
 import type { FieldDef, SplitFieldPart, SplitFieldsConfig } from '../../../types';
 import { findUpstream, outputFields } from '../../../utils/dagUtils';
+import { resolvePhysicalName } from '../../../utils/fieldNaming';
 import {
   DangerLine,
   NodeCommon,
@@ -12,7 +13,7 @@ import {
 } from './common';
 import SqlPreview from './SqlPreview';
 
-function normalize(cfg: Partial<SplitFieldsConfig>): SplitFieldsConfig {
+function normalize(cfg: Partial<SplitFieldsConfig>, nodeId: string): SplitFieldsConfig {
   return {
     alias: cfg.alias || 'a',
     field: String(cfg.field || ''),
@@ -20,20 +21,35 @@ function normalize(cfg: Partial<SplitFieldsConfig>): SplitFieldsConfig {
     keepOriginal: cfg.keepOriginal !== false,
     trim: cfg.trim !== false,
     emptyAsNull: Boolean(cfg.emptyAsNull),
-    parts: (cfg.parts || []).map((p) => ({
-      index: Number(p.index) || 0,
-      output: String(p.output || ''),
-    })),
+    parts: (cfg.parts || []).map((p) => {
+      const index = Number(p.index) || 0;
+      const rawOutput = String(p.output || '');
+      const rawComment = String(p.comment || '');
+      if (!rawOutput.trim() && !rawComment.trim()) return { index, output: '', comment: '' };
+      const resolved = resolvePhysicalName(
+        rawOutput,
+        `${nodeId}|split|${index}|${rawOutput}|${rawComment}`,
+        'split',
+      );
+      return {
+        index,
+        output: resolved.name,
+        comment: rawComment || resolved.legacy || '',
+      };
+    }),
   };
 }
 
-function nextPart(parts: SplitFieldPart[], field: string): SplitFieldPart {
+function nextPart(parts: SplitFieldPart[]): SplitFieldPart {
   const used = new Set(parts.map((p) => p.index));
   const max = parts.reduce((m, p) => Math.max(m, Number(p.index) || 0), 0);
   let index = max + 1;
   while (used.has(index)) index += 1;
-  const prefix = field || 'p';
-  return { index, output: `${prefix}_${index}` };
+  return {
+    index,
+    output: '',
+    comment: '',
+  };
 }
 
 export default function SplitFieldsPanel({
@@ -46,7 +62,7 @@ export default function SplitFieldsPanel({
   onPreviewSql,
   onPreviewData,
 }: PanelProps) {
-  const cfg = normalize(node.data.config as Partial<SplitFieldsConfig>);
+  const cfg = normalize(node.data.config as Partial<SplitFieldsConfig>, node.id);
   const upstream = findUpstream(node.id, nodes, edges);
   const upFields: FieldDef[] = upstream ? outputFields(upstream, nodes, edges) : [];
   const parts = cfg.parts;
@@ -163,7 +179,7 @@ export default function SplitFieldsPanel({
               size="small"
               type="text"
               icon={<PlusOutlined />}
-              onClick={() => patch({ parts: [...parts, nextPart(parts, cfg.field)] })}
+              onClick={() => patch({ parts: [...parts, nextPart(parts)] })}
             >
               添加片段
             </Button>
@@ -175,7 +191,7 @@ export default function SplitFieldsPanel({
           <div className="field-row field-row--head" style={{ gridTemplateColumns: '20px 74px 1fr 30px' }}>
             <span />
             <span>序号</span>
-            <span>输出列名</span>
+            <span>输出名称</span>
             <span />
           </div>
           {parts.length === 0 ? (
@@ -198,9 +214,23 @@ export default function SplitFieldsPanel({
               />
               <Input
                 size="small"
-                value={part.output}
-                placeholder={`p${part.index || index + 1}`}
-                onChange={(e) => updatePart(index, { output: e.target.value })}
+                value={part.comment ?? ''}
+                placeholder={`自动命名 / 例如 p${part.index || index + 1}`}
+                onChange={(e) => {
+                  const comment = e.target.value;
+                  if (!comment.trim()) {
+                    updatePart(index, { comment: '', output: '' });
+                    return;
+                  }
+                  const output =
+                    part.output ||
+                    resolvePhysicalName(
+                      '',
+                      `${node.id}|split|${part.index || index + 1}|${comment}`,
+                      'split',
+                    ).name;
+                  updatePart(index, { comment, output });
+                }}
               />
               <Button
                 size="small"
@@ -221,7 +251,7 @@ export default function SplitFieldsPanel({
           <DangerLine>片段序号重复：{duplicateIndices.join('、')}。</DangerLine>
         ) : null}
         {duplicateOutputs.length ? (
-          <DangerLine>片段输出列名重复：{duplicateOutputs.join('、')}。</DangerLine>
+          <DangerLine>片段输出名称重复：{duplicateOutputs.join('、')}。</DangerLine>
         ) : null}
       </div>
 

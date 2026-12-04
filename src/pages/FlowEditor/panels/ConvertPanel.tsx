@@ -34,7 +34,7 @@ const TRIM_OPTIONS: Array<{ value: ConvertTrim; label: string }> = [
 
 const GRID = '104px 82px 96px 58px 52px 108px 66px 52px 100px 30px';
 
-function blankRow(field: string): ConvertField {
+function blankRow(field: string, comment = ''): ConvertField {
   return {
     field,
     targetType: '',
@@ -44,6 +44,7 @@ function blankRow(field: string): ConvertField {
     trim: 'NONE',
     emptyToNull: false,
     output: '',
+    comment,
     remove: false,
   };
 }
@@ -62,6 +63,7 @@ function normalize(cfg: Partial<ConvertConfig>): ConvertConfig {
         trim: (String(c.trim || 'NONE').toUpperCase() as ConvertTrim) || 'NONE',
         emptyToNull: Boolean(c.emptyToNull),
         output: c.output || '',
+        comment: c.comment || '',
         remove: Boolean(c.remove),
       }))
       .filter((c) => c.field),
@@ -97,9 +99,17 @@ export default function ConvertPanel({
   // 上游字段变化时按 field 合并：保留已配置行，新增补空行，消失剔除。
   useEffect(() => {
     if (!upFields.length) return;
-    const merged = upFields.map((f) => matchRow(rows, f.name) || blankRow(f.name));
+    const merged = upFields.map((f) => {
+      const row = matchRow(rows, f.name);
+      if (!row) return blankRow(f.name);
+      return { ...row, comment: row.comment || '' };
+    });
     const same =
-      merged.length === rows.length && merged.every((row, i) => row.field === rows[i].field);
+      merged.length === rows.length &&
+      merged.every(
+        (row, i) =>
+          row.field === rows[i].field && (row.comment || '') === (rows[i].comment || ''),
+      );
     if (!same) (onConfigSilent || onConfig)({ ...cfg, conversions: merged });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [node.id, upKey]);
@@ -110,7 +120,11 @@ export default function ConvertPanel({
   };
 
   const fillFields = () => {
-    const merged = upFields.map((f) => matchRow(rows, f.name) || blankRow(f.name));
+    const merged = upFields.map((f) => {
+      const row = matchRow(rows, f.name);
+      if (!row) return blankRow(f.name);
+      return { ...row, comment: row.comment || '' };
+    });
     patch({ conversions: merged });
   };
 
@@ -215,7 +229,7 @@ export default function ConvertPanel({
               <span>格式</span>
               <span>去空格</span>
               <span>空→NULL</span>
-              <span>输出字段名</span>
+              <span>输出名称</span>
               <span>移除</span>
             </div>
             {rows.map((row, index) => {
@@ -303,11 +317,11 @@ export default function ConvertPanel({
                   </div>
                   <Input
                     size="small"
-                    value={row.output ?? ''}
+                    value={row.comment ?? ''}
                     placeholder={row.field}
                     style={{ width: '100%' }}
                     disabled={disabled}
-                    onChange={(e) => updateRow(index, { output: e.target.value })}
+                    onChange={(e) => updateRow(index, { comment: e.target.value })}
                   />
                   <div style={{ textAlign: 'center' }}>
                     <Checkbox
@@ -334,7 +348,7 @@ export default function ConvertPanel({
           </DangerLine>
         ) : null}
         {duplicates.length ? (
-          <DangerLine>输出字段重名：{duplicates.join('、')}，请修改输出字段名或勾选移除。</DangerLine>
+          <DangerLine>输出字段重名：{duplicates.join('、')}，请调整字段选择或勾选移除。</DangerLine>
         ) : null}
       </div>
 

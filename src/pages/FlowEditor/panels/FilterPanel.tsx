@@ -32,15 +32,37 @@ export default function FilterPanel({
     // 保留用户拖动后的既有顺序；上游新增字段追加到末尾，已不存在的字段移除。
     const kept = select
       .filter((s) => upByName.has(s.field))
-      .map((s) => ({ ...s, type: upByName.get(s.field)!.type }));
+      .map((s) => {
+        const field = upByName.get(s.field)!;
+        const alias = s.alias || field.name;
+        return {
+          ...s,
+          alias,
+          type: field.type,
+          comment: s.comment || '',
+        };
+      });
     const keptNames = new Set(kept.map((s) => s.field));
     const appended = upFields
       .filter((f) => !keptNames.has(f.name))
-      .map((f) => ({ field: f.name, alias: f.name, keep: false, sort: '' as const, type: f.type }));
+      .map((f) => ({
+        field: f.name,
+        alias: f.name,
+        keep: false,
+        sort: '' as const,
+        type: f.type,
+        comment: '',
+      }));
     const merged = [...kept, ...appended];
     const changed =
       merged.length !== select.length ||
-      merged.some((m, i) => select[i]?.field !== m.field || (m.type || '') !== (select[i]?.type || ''));
+      merged.some(
+        (m, i) =>
+          select[i]?.field !== m.field ||
+          (m.type || '') !== (select[i]?.type || '') ||
+          (m.alias || '') !== (select[i]?.alias || '') ||
+          (m.comment || '') !== (select[i]?.comment || ''),
+      );
     if (changed) (onConfigSilent || onConfig)({ ...cfg, select: merged });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [node.id, upSig]);
@@ -108,18 +130,23 @@ export default function FilterPanel({
           拖动左侧手柄调整顺序，SQL 的 SELECT 与预览列按此顺序生成。
         </div>
         <div className="field-table">
-          <div className="field-row field-row--head" style={{ gridTemplateColumns: '20px 24px 1fr 84px 50px' }}>
+          <div className="field-row field-row--head" style={{ gridTemplateColumns: '20px 24px 1fr 104px 50px' }}>
             <span />
             <span />
             <span>来源字段</span>
-            <span>输出别名</span>
+            <span>输出名称</span>
             <span>排序</span>
           </div>
-          {select.map((row, index) => (
+          {select.map((row, index) => {
+            const sourceField = upFields.find((field) => field.name === row.field);
+            const alias = row.alias || row.field;
+            const defaultName =
+              alias === row.field ? sourceField?.comment || row.field : alias;
+            return (
             <div
               key={row.field}
               className={`field-row${drag.rowClass(index)}`}
-              style={{ gridTemplateColumns: '20px 24px 1fr 84px 50px' }}
+              style={{ gridTemplateColumns: '20px 24px 1fr 104px 50px' }}
               {...drag.rowProps(index)}
             >
               <span
@@ -148,8 +175,9 @@ export default function FilterPanel({
               </div>
               <Input
                 size="small"
-                value={row.alias}
-                onChange={(e) => updateSelect(index, { alias: e.target.value })}
+                value={row.comment ?? ''}
+                placeholder={defaultName}
+                onChange={(e) => updateSelect(index, { comment: e.target.value })}
               />
               <Select
                 size="small"
@@ -162,7 +190,8 @@ export default function FilterPanel({
                 ]}
               />
             </div>
-          ))}
+            );
+          })}
         </div>
         <div style={{ marginTop: 8 }}>
           <Checkbox checked={cfg.keepAll} onChange={(e) => patch({ keepAll: e.target.checked })}>

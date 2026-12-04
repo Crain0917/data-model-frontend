@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Button, Input, Select, Switch } from 'antd';
 import { DeleteOutlined, PlusOutlined, TableOutlined } from '@ant-design/icons';
 import type {
@@ -7,6 +8,10 @@ import type {
   FieldDef,
 } from '../../../types';
 import { findUpstream, isNumericType, outputFields } from '../../../utils/dagUtils';
+import {
+  resolvePhysicalName,
+  stablePhysicalName,
+} from '../../../utils/fieldNaming';
 import { displayDorisType, typeTooltip } from '../../../utils/dorisType';
 import {
   DangerLine,
@@ -24,14 +29,44 @@ const VALUE_TYPES: Array<{ value: ColumnsToRowsValueType; label: string }> = [
   { value: 'BIGINT', label: 'BIGINT 整数' },
 ];
 
-function normalize(cfg: Partial<ColumnsToRowsConfig>): ColumnsToRowsConfig {
+function resolveColumn(
+  rawOutput: unknown,
+  rawComment: unknown,
+  nodeId: string,
+  kind: 'name' | 'value',
+  fallback: string,
+): { output: string; comment: string } {
+  const output = String(rawOutput ?? '').trim();
+  const comment = String(rawComment || '');
+  if (output || comment) {
+    const resolved = resolvePhysicalName(
+      output,
+      `${nodeId}|c2r|${kind}|${output}`,
+      'c2r',
+    );
+    return {
+      output: resolved.name,
+      comment: comment || resolved.legacy || '',
+    };
+  }
+  return {
+    output: stablePhysicalName(`${nodeId}|c2r|${kind}`, 'c2r'),
+    comment: fallback,
+  };
+}
+
+function normalize(cfg: Partial<ColumnsToRowsConfig>, nodeId: string): ColumnsToRowsConfig {
   const raw = String(cfg.valueType || 'STRING').toUpperCase();
+  const name = resolveColumn(cfg.nameOutput, cfg.nameComment, nodeId, 'name', '');
+  const value = resolveColumn(cfg.valueOutput, cfg.valueComment, nodeId, 'value', '');
   return {
     alias: cfg.alias || 'a',
     keepFields: Array.isArray(cfg.keepFields) ? cfg.keepFields.filter(Boolean) : [],
     valueFields: (cfg.valueFields || []).filter((v) => String(v.field || '').trim()),
-    nameOutput: String(cfg.nameOutput ?? '').trim(),
-    valueOutput: String(cfg.valueOutput ?? '').trim(),
+    nameOutput: name.output,
+    nameComment: name.comment,
+    valueOutput: value.output,
+    valueComment: value.comment,
     valueType: (raw === 'DOUBLE' || raw === 'BIGINT' ? raw : 'STRING') as ColumnsToRowsValueType,
     skipNull: Boolean(cfg.skipNull),
   };
@@ -43,16 +78,33 @@ export default function ColumnsToRowsPanel({
   edges,
   flowId,
   onConfig,
+  onConfigSilent,
   onMeta,
   onPreviewSql,
   onPreviewData,
 }: PanelProps) {
-  const cfg = normalize(node.data.config as Partial<ColumnsToRowsConfig>);
+  const cfg = normalize(node.data.config as Partial<ColumnsToRowsConfig>, node.id);
   const upstream = findUpstream(node.id, nodes, edges);
   const upFields: FieldDef[] = upstream ? outputFields(upstream, nodes, edges) : [];
   const valueFields = cfg.valueFields;
 
   const patch = (p: Partial<ColumnsToRowsConfig>) => onConfig({ ...cfg, ...p });
+
+  useEffect(() => {
+    const raw = node.data.config as Partial<ColumnsToRowsConfig>;
+    const next: Partial<ColumnsToRowsConfig> = {};
+    if (!String(raw.nameOutput ?? '').trim()) {
+      next.nameOutput = cfg.nameOutput;
+      next.nameComment = cfg.nameComment;
+    }
+    if (!String(raw.valueOutput ?? '').trim()) {
+      next.valueOutput = cfg.valueOutput;
+      next.valueComment = cfg.valueComment;
+    }
+    if (Object.keys(next).length) (onConfigSilent || onConfig)({ ...cfg, ...next });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [node.id, node.data.config]);
+
   const updateValueField = (index: number, p: Partial<ColumnsToRowsValueField>) => {
     patch({ valueFields: valueFields.map((row, i) => (i === index ? { ...row, ...p } : row)) });
   };
@@ -177,21 +229,21 @@ export default function ColumnsToRowsPanel({
         </div>
 
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
-          <span className="form-hint" style={{ flex: '0 0 86px' }}>名称列名</span>
+          <span className="form-hint" style={{ flex: '0 0 86px' }}>名称列名称</span>
           <Input
             size="small"
-            value={cfg.nameOutput}
-            placeholder="field_name"
+            value={cfg.nameComment ?? ''}
+            placeholder="名称"
             style={{ width: 160 }}
-            onChange={(e) => patch({ nameOutput: e.target.value })}
+            onChange={(e) => patch({ nameComment: e.target.value })}
           />
-          <span className="form-hint" style={{ flex: '0 0 66px' }}>值列名</span>
+          <span className="form-hint" style={{ flex: '0 0 66px' }}>值列名称</span>
           <Input
             size="small"
-            value={cfg.valueOutput}
-            placeholder="field_value"
+            value={cfg.valueComment ?? ''}
+            placeholder="值"
             style={{ width: 160 }}
-            onChange={(e) => patch({ valueOutput: e.target.value })}
+            onChange={(e) => patch({ valueComment: e.target.value })}
           />
         </div>
 
@@ -221,8 +273,6 @@ export default function ColumnsToRowsPanel({
       </div>
 
       {!valueFields.length ? <WarningLine>至少需要 1 个值字段。</WarningLine> : null}
-      {!cfg.nameOutput.trim() ? <DangerLine>名称列名不能为空。</DangerLine> : null}
-      {!cfg.valueOutput.trim() ? <DangerLine>值列名不能为空。</DangerLine> : null}
       {cfg.valueType !== 'STRING' && nonNumeric.length ? (
         <DangerLine>
           值类型为 {cfg.valueType} 时值字段必须都是数字类型：{nonNumeric.map((v) => v.field).join('、')}

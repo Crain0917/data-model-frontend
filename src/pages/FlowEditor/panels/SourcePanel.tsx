@@ -74,7 +74,7 @@ export default function SourcePanel({
         name: f.name,
         type: f.type,
         ...(f.sourceType ? { sourceType: f.sourceType } : {}),
-        ...(f.comment ? { comment: f.comment } : {}),
+        comment: f.comment || f.name,
       }));
     } catch (e) {
       message.error(`字段加载失败：${(e as Error).message}`);
@@ -116,7 +116,7 @@ export default function SourcePanel({
             name: f.name,
             type: next.type,
             ...(next.sourceType ? { sourceType: next.sourceType } : {}),
-            ...(next.comment ? { comment: next.comment } : {}),
+            comment: next.comment || f.comment || f.name,
           };
         });
       const keptNames = new Set(kept.map((f) => f.name));

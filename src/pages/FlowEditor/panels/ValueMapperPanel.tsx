@@ -1,4 +1,4 @@
-import { Button, Input, Select, Tag } from 'antd';
+import { Button, Checkbox, Input, Select, Tag } from 'antd';
 import { DeleteOutlined, PlusOutlined, TableOutlined } from '@ant-design/icons';
 import type {
   FieldDef,
@@ -8,6 +8,7 @@ import type {
   ValueUnmatched,
 } from '../../../types';
 import { findUpstream, isNumericType, outputFields } from '../../../utils/dagUtils';
+import { newPhysicalName, resolvePhysicalName } from '../../../utils/fieldNaming';
 import {
   DangerLine,
   NodeCommon,
@@ -24,22 +25,41 @@ const UNMATCHED_OPTIONS: Array<{ value: ValueUnmatched; label: string }> = [
   { value: 'NULL', label: '置为 NULL' },
 ];
 
-function normalize(cfg: Partial<ValueMapperConfig>): ValueMapperConfig {
+function normalize(cfg: Partial<ValueMapperConfig>, nodeId: string): ValueMapperConfig {
   return {
     alias: cfg.alias || 'a',
     rules: (cfg.rules || [])
-      .map((r) => ({
-        field: String(r.field || ''),
-        output: r.output == null ? '' : String(r.output),
-        mappings: (r.mappings || []).map((m) => ({
+      .map((r) => {
+        const field = String(r.field || '');
+        const rawOutput = String(r.output ?? '');
+        const rawComment = String(r.comment || '');
+        const isInPlace =
+          !rawOutput.trim() || rawOutput.toLowerCase() === field.toLowerCase();
+        let output = rawOutput === field ? field : '';
+        let comment = rawComment;
+        if (!isInPlace) {
+          const resolved = resolvePhysicalName(
+            rawOutput,
+            `${nodeId}|map|${field}|${rawOutput}`,
+            'map',
+          );
+          output = resolved.name;
+          comment = rawComment || resolved.legacy || '';
+        }
+        return {
+          field,
+          output,
+          comment,
+          mappings: (r.mappings || []).map((m) => ({
           from: m.from == null ? '' : String(m.from),
           to: m.to == null ? '' : String(m.to),
         })),
-        unmatched: (['KEEP', 'VALUE', 'NULL'].includes(String(r.unmatched || '').toUpperCase())
-          ? String(r.unmatched).toUpperCase()
-          : 'KEEP') as ValueUnmatched,
-        unmatchedValue: r.unmatchedValue == null ? '' : String(r.unmatchedValue),
-      }))
+          unmatched: (['KEEP', 'VALUE', 'NULL'].includes(String(r.unmatched || '').toUpperCase())
+            ? String(r.unmatched).toUpperCase()
+            : 'KEEP') as ValueUnmatched,
+          unmatchedValue: r.unmatchedValue == null ? '' : String(r.unmatchedValue),
+        };
+      })
       .filter((r) => r.field),
   };
 }
@@ -48,6 +68,7 @@ function blankRule(field: string): ValueMapperRule {
   return {
     field,
     output: '',
+    comment: '',
     mappings: [{ from: '', to: '' }],
     unmatched: 'KEEP',
     unmatchedValue: '',
@@ -69,7 +90,7 @@ export default function ValueMapperPanel({
   onPreviewSql,
   onPreviewData,
 }: PanelProps) {
-  const cfg = normalize(node.data.config as Partial<ValueMapperConfig>);
+  const cfg = normalize(node.data.config as Partial<ValueMapperConfig>, node.id);
   const upstream = findUpstream(node.id, nodes, edges);
   const upFields: FieldDef[] = upstream ? outputFields(upstream, nodes, edges) : [];
   const rules = cfg.rules;
@@ -88,9 +109,12 @@ export default function ValueMapperPanel({
     });
   };
 
+  const fieldOf = (field: string) =>
+    upFields.find((f) => f.name === field) ||
+    upFields.find((f) => f.name.toLowerCase() === field.toLowerCase());
+
   const typeOf = (field: string) =>
-    upFields.find((f) => f.name === field)?.type ||
-    upFields.find((f) => f.name.toLowerCase() === field.toLowerCase())?.type;
+    fieldOf(field)?.type;
 
   const addRule = () => {
     const used = new Set(rules.map((r) => r.field.toLowerCase()));
@@ -151,8 +175,8 @@ export default function ValueMapperPanel({
         </SectionTitle>
         <div className="form-hint" style={{ marginBottom: 8, lineHeight: 1.7 }}>
           按字段配置「原值 → 新值」。字符串按区分大小写精确匹配，数字字段按数值比较且只接受数字；
-          NULL 不参与匹配，KEEP 与 NULL 策略下均保持 NULL。输出名留空或等于源字段表示原地替换，
-          填其他名字则保留原字段并在末尾追加新列。
+          NULL 不参与匹配，KEEP 与 NULL 策略下均保持 NULL。默认原地替换；
+          勾选「新列」时保留原字段并在末尾追加新列，物理列名由系统生成。
         </div>
 
         {rules.length === 0 ? (
@@ -184,14 +208,26 @@ export default function ValueMapperPanel({
                   onChange={(v) => updateRule(ruleIndex, { field: v })}
                 />
                 <Tag style={{ margin: 0, fontSize: 10 }}>{type || '未知'}</Tag>
-                <span className="form-hint">输出列名</span>
+                <span className="form-hint">输出名称</span>
                 <Input
                   size="small"
-                  value={rule.output}
-                  placeholder={rule.field || '原地替换'}
+                  value={rule.comment ?? ''}
+                  placeholder={fieldOf(rule.field)?.comment || rule.field || '原地替换'}
                   style={{ width: 150 }}
-                  onChange={(e) => updateRule(ruleIndex, { output: e.target.value })}
+                  onChange={(e) => updateRule(ruleIndex, { comment: e.target.value })}
                 />
+                <Checkbox
+                  checked={!inPlace(rule)}
+                  onChange={(e) => {
+                    if (e.target.checked) {
+                      updateRule(ruleIndex, { output: newPhysicalName('map') });
+                    } else {
+                      updateRule(ruleIndex, { output: '' });
+                    }
+                  }}
+                >
+                  新列
+                </Checkbox>
                 {inPlace(rule) ? <span className="mini-tag">原地替换</span> : <span className="mini-tag">新增列</span>}
                 <span className="form-hint" style={{ marginLeft: 8 }}>未匹配</span>
                 <Select

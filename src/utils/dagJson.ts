@@ -95,6 +95,7 @@ function toConfig(node: FlowNode, edges: FlowEdge[]): Json {
           alias: s.alias,
           keep: Boolean(s.keep),
           sort: s.sort || null,
+          ...(s.comment ? { comment: String(s.comment) } : {}),
         })),
         conditions: conditions((cfg.conditions as Json[]) || []),
         distinct: Boolean(cfg.distinct),
@@ -115,6 +116,7 @@ function toConfig(node: FlowNode, edges: FlowEdge[]): Json {
             trim: String(c.trim || 'NONE').toUpperCase(),
             emptyToNull: Boolean(c.emptyToNull),
             output: c.output == null ? '' : String(c.output),
+            ...(c.comment ? { comment: String(c.comment) } : {}),
             remove: Boolean(c.remove),
           }))
           .filter((c) => c.field),
@@ -136,6 +138,7 @@ function toConfig(node: FlowNode, edges: FlowEdge[]): Json {
                 : 'FIELD';
             return {
               output: String(c.output ?? '').trim(),
+              ...(c.comment ? { comment: String(c.comment) } : {}),
               operation: String(c.operation ?? 'ADD').toUpperCase(),
               fieldA: String(c.fieldA ?? ''),
               fieldB: String(c.fieldB ?? ''),
@@ -168,6 +171,7 @@ function toConfig(node: FlowNode, edges: FlowEdge[]): Json {
         formulas: ((cfg.formulas as Json[]) || [])
           .map((f) => ({
             output: String(f.output ?? '').trim(),
+            ...(f.comment ? { comment: String(f.comment) } : {}),
             expression: String(f.expression ?? '').trim(),
             returnType: String(f.returnType ?? 'DOUBLE').toUpperCase(),
             length: f.length == null ? null : Number(f.length),
@@ -181,9 +185,14 @@ function toConfig(node: FlowNode, edges: FlowEdge[]): Json {
         rules: ((cfg.rules as Json[]) || [])
           .map((r) => ({
             field: String(r.field ?? '').trim(),
+            match: (() => {
+              const m = String(r.match ?? 'NULL').toUpperCase();
+              return m === 'EMPTY' || m === 'BOTH' ? m : 'NULL';
+            })(),
             strategy: String(r.strategy ?? 'VALUE').toUpperCase(),
             value: r.value == null ? '' : String(r.value),
             output: r.output == null ? '' : String(r.output).trim(),
+            ...(r.comment ? { comment: String(r.comment) } : {}),
           }))
           .filter((r) => r.field),
       };
@@ -192,6 +201,7 @@ function toConfig(node: FlowNode, edges: FlowEdge[]): Json {
         alias: cfg.alias ?? 'a',
         sequenceEnabled: Boolean(cfg.sequenceEnabled),
         sequenceOutput: String(cfg.sequenceOutput ?? '').trim(),
+        ...(cfg.sequenceComment ? { sequenceComment: String(cfg.sequenceComment) } : {}),
         simpleEnabled: Boolean(cfg.simpleEnabled),
         keys: ((cfg.keys as Json[]) || [])
           .map((k) => {
@@ -219,6 +229,7 @@ function toConfig(node: FlowNode, edges: FlowEdge[]): Json {
           ? String(cfg.groupFunction ?? 'ROW_NUMBER').toUpperCase()
           : 'ROW_NUMBER',
         groupOutput: String(cfg.groupOutput ?? '').trim(),
+        ...(cfg.groupComment ? { groupComment: String(cfg.groupComment) } : {}),
       };
     case 'splitFields':
       return {
@@ -229,7 +240,11 @@ function toConfig(node: FlowNode, edges: FlowEdge[]): Json {
         trim: cfg.trim !== false,
         emptyAsNull: Boolean(cfg.emptyAsNull),
         parts: ((cfg.parts as Json[]) || [])
-          .map((p) => ({ index: Number(p.index) || 0, output: String(p.output ?? '').trim() }))
+          .map((p) => ({
+            index: Number(p.index) || 0,
+            output: String(p.output ?? '').trim(),
+            ...(p.comment ? { comment: String(p.comment) } : {}),
+          }))
           .filter((p) => p.index > 0),
       };
     case 'splitFieldsToRows':
@@ -238,10 +253,13 @@ function toConfig(node: FlowNode, edges: FlowEdge[]): Json {
         field: String(cfg.field ?? ''),
         delimiter: cfg.delimiter == null ? '' : String(cfg.delimiter),
         output: String(cfg.output ?? '').trim(),
+        ...(cfg.comment ? { comment: String(cfg.comment) } : {}),
+        appendAsNewColumn: Boolean(cfg.appendAsNewColumn),
         keepOriginal: cfg.keepOriginal !== false,
         trim: cfg.trim !== false,
         dropEmpty: Boolean(cfg.dropEmpty),
         positionOutput: String(cfg.positionOutput ?? '').trim(),
+        ...(cfg.positionComment ? { positionComment: String(cfg.positionComment) } : {}),
       };
     case 'valueMapper': {
       return {
@@ -250,6 +268,7 @@ function toConfig(node: FlowNode, edges: FlowEdge[]): Json {
           .map((r) => ({
             field: String(r.field ?? '').trim(),
             output: r.output == null ? '' : String(r.output).trim(),
+            ...(r.comment ? { comment: String(r.comment) } : {}),
             mappings: ((r.mappings as Json[]) || []).map((m) => ({
               from: m.from == null ? '' : String(m.from),
               to: m.to == null ? '' : String(m.to),
@@ -306,10 +325,13 @@ function toConfig(node: FlowNode, edges: FlowEdge[]): Json {
           .map((v) => ({
             field: String(v.field ?? '').trim(),
             label: v.label == null ? '' : String(v.label),
+            ...(v.comment ? { comment: String(v.comment) } : {}),
           }))
           .filter((v) => v.field),
         nameOutput: String(cfg.nameOutput ?? '').trim(),
+        ...(cfg.nameComment ? { nameComment: String(cfg.nameComment) } : {}),
         valueOutput: String(cfg.valueOutput ?? '').trim(),
+        ...(cfg.valueComment ? { valueComment: String(cfg.valueComment) } : {}),
         valueType,
         skipNull: Boolean(cfg.skipNull),
       };
@@ -319,9 +341,14 @@ function toConfig(node: FlowNode, edges: FlowEdge[]): Json {
         alias: cfg.alias ?? 'a',
         field: String(cfg.field ?? '').trim(),
         output: String(cfg.output ?? '').trim(),
-        search: String(cfg.search ?? ''),
-        replacement: String(cfg.replacement ?? ''),
-        useRegex: Boolean(cfg.useRegex),
+        ...(cfg.comment ? { comment: String(cfg.comment) } : {}),
+        rules: ((cfg.rules as Json[]) || [])
+          .map((r) => ({
+            search: String(r.search ?? ''),
+            replacement: String(r.replacement ?? ''),
+            useRegex: Boolean(r.useRegex),
+          }))
+          .filter((r) => r.search.length > 0),
       };
     case 'llm': {
       const num = (value: unknown, fallback: number) => {
@@ -345,6 +372,7 @@ function toConfig(node: FlowNode, edges: FlowEdge[]): Json {
         inputFields,
         inputVariables,
         outputField: String(cfg.outputField ?? '').trim(),
+        ...(cfg.outputComment ? { outputComment: String(cfg.outputComment) } : {}),
         enumValues: ((cfg.enumValues as unknown[]) || [])
           .map((v) => String(v ?? '').trim())
           .filter(Boolean),
@@ -375,6 +403,7 @@ function toConfig(node: FlowNode, edges: FlowEdge[]): Json {
           .map((p) => ({
             value: p.value == null ? '' : String(p.value),
             output: String(p.output ?? '').trim(),
+            ...(p.comment ? { comment: String(p.comment) } : {}),
           }))
           .filter((p) => p.output || p.value),
       };
@@ -383,11 +412,16 @@ function toConfig(node: FlowNode, edges: FlowEdge[]): Json {
       return {
         alias: cfg.alias ?? 'a',
         globalAgg: Boolean(cfg.globalAgg),
-        groupBy: ((cfg.groups as Json[]) || []).map((g) => ({ field: g.field, alias: g.alias })),
+        groupBy: ((cfg.groups as Json[]) || []).map((g) => ({
+          field: g.field,
+          alias: g.alias,
+          ...(g.comment ? { comment: String(g.comment) } : {}),
+        })),
         aggregates: ((cfg.aggregates as Json[]) || []).map((a) => ({
           field: a.field,
           fn: a.func,
           alias: a.alias,
+          ...(a.comment ? { comment: String(a.comment) } : {}),
         })),
         having: conditions((cfg.having as Json[]) || []),
         limit: cfg.limit ?? null,
@@ -409,6 +443,7 @@ function toConfig(node: FlowNode, edges: FlowEdge[]): Json {
           field: p.field,
           alias: p.alias,
           keep: Boolean(p.keep),
+          ...(p.comment ? { comment: String(p.comment) } : {}),
         })),
         autoPrefix: Boolean(cfg.autoPrefix),
       };
@@ -422,6 +457,7 @@ function toConfig(node: FlowNode, edges: FlowEdge[]): Json {
         outputs: ((cfg.targets as Json[]) || []).map((t) => {
           const out: Json = { name: t.name };
           if (align === 'NAME') out.mapping = t.sources ?? {};
+          if (t.comment) out.comment = String(t.comment);
           return out;
         }),
       };
@@ -433,6 +469,7 @@ function toConfig(node: FlowNode, edges: FlowEdge[]): Json {
           source: String(m.source ?? ''),
           target: String(m.target ?? m.source ?? ''),
           type: m.type == null ? undefined : String(m.type),
+          ...(m.comment ? { comment: String(m.comment) } : {}),
         }))
         .filter((m) => m.source && m.source !== '__dm_rowid');
       const model = String(cfg.tableModel || '').toUpperCase();
@@ -566,6 +603,7 @@ function reverseConfig(kind: FlowNodeKind, raw: Json, nodeId: string, edges: Flo
           keep: s.keep !== false,
           sort: (s.sort as '' | 'ASC' | 'DESC') || '',
           type: s.type as string | undefined,
+          ...(s.comment ? { comment: String(s.comment) } : {}),
         })),
         conditions: conditionRows(raw.conditions),
         distinct: Boolean(raw.distinct),
@@ -586,6 +624,7 @@ function reverseConfig(kind: FlowNodeKind, raw: Json, nodeId: string, edges: Flo
             trim: String(c.trim || 'NONE').toUpperCase(),
             emptyToNull: Boolean(c.emptyToNull),
             output: c.output == null ? '' : String(c.output),
+            ...(c.comment ? { comment: String(c.comment) } : {}),
             remove: Boolean(c.remove),
           }))
           .filter((c) => c.field),
@@ -595,6 +634,7 @@ function reverseConfig(kind: FlowNodeKind, raw: Json, nodeId: string, edges: Flo
         alias: raw.alias ?? 'a',
         calculations: ((raw.calculations as Json[] | undefined) || []).map((c) => ({
           output: String(c.output ?? ''),
+          ...(c.comment ? { comment: String(c.comment) } : {}),
           operation: String(c.operation ?? 'ADD').toUpperCase(),
           fieldA: String(c.fieldA ?? ''),
           fieldB: String(c.fieldB ?? ''),
@@ -613,6 +653,7 @@ function reverseConfig(kind: FlowNodeKind, raw: Json, nodeId: string, edges: Flo
         alias: raw.alias ?? 'a',
         formulas: ((raw.formulas as Json[] | undefined) || []).map((f) => ({
           output: String(f.output ?? ''),
+          ...(f.comment ? { comment: String(f.comment) } : {}),
           expression: String(f.expression ?? ''),
           returnType: String(f.returnType ?? 'DOUBLE').toUpperCase(),
           length: (f.length as number | null) ?? null,
@@ -625,9 +666,14 @@ function reverseConfig(kind: FlowNodeKind, raw: Json, nodeId: string, edges: Flo
         rules: ((raw.rules as Json[] | undefined) || [])
           .map((r) => ({
             field: String(r.field ?? '').trim(),
+            match: (() => {
+              const m = String(r.match ?? 'NULL').toUpperCase();
+              return m === 'EMPTY' || m === 'BOTH' ? m : 'NULL';
+            })(),
             strategy: String(r.strategy ?? 'VALUE').toUpperCase(),
             value: r.value == null ? '' : String(r.value),
             output: r.output == null ? '' : String(r.output),
+            ...(r.comment ? { comment: String(r.comment) } : {}),
           }))
           .filter((r) => r.field),
       };
@@ -636,6 +682,7 @@ function reverseConfig(kind: FlowNodeKind, raw: Json, nodeId: string, edges: Flo
         alias: raw.alias ?? 'a',
         sequenceEnabled: Boolean(raw.sequenceEnabled),
         sequenceOutput: String(raw.sequenceOutput ?? ''),
+        ...(raw.sequenceComment ? { sequenceComment: String(raw.sequenceComment) } : {}),
         simpleEnabled: Boolean(raw.simpleEnabled),
         keys: ((raw.keys as Json[] | undefined) || [])
           .map((k) => ({
@@ -662,6 +709,7 @@ function reverseConfig(kind: FlowNodeKind, raw: Json, nodeId: string, edges: Flo
             | 'DENSE_RANK';
         })(),
         groupOutput: String(raw.groupOutput ?? ''),
+        ...(raw.groupComment ? { groupComment: String(raw.groupComment) } : {}),
       };
     case 'splitFields':
       return {
@@ -674,6 +722,7 @@ function reverseConfig(kind: FlowNodeKind, raw: Json, nodeId: string, edges: Flo
         parts: ((raw.parts as Json[] | undefined) || []).map((p) => ({
           index: Number(p.index) || 0,
           output: String(p.output ?? ''),
+          ...(p.comment ? { comment: String(p.comment) } : {}),
         })),
       };
     case 'splitFieldsToRows':
@@ -682,10 +731,13 @@ function reverseConfig(kind: FlowNodeKind, raw: Json, nodeId: string, edges: Flo
         field: String(raw.field ?? ''),
         delimiter: raw.delimiter == null ? '' : String(raw.delimiter),
         output: String(raw.output ?? ''),
+        ...(raw.comment ? { comment: String(raw.comment) } : {}),
+        appendAsNewColumn: Boolean(raw.appendAsNewColumn),
         keepOriginal: raw.keepOriginal !== false,
         trim: raw.trim !== false,
         dropEmpty: Boolean(raw.dropEmpty),
         positionOutput: String(raw.positionOutput ?? ''),
+        ...(raw.positionComment ? { positionComment: String(raw.positionComment) } : {}),
       };
     case 'valueMapper':
       return {
@@ -694,6 +746,7 @@ function reverseConfig(kind: FlowNodeKind, raw: Json, nodeId: string, edges: Flo
           .map((r) => ({
             field: String(r.field ?? '').trim(),
             output: String(r.output ?? ''),
+            ...(r.comment ? { comment: String(r.comment) } : {}),
             mappings: ((r.mappings as Json[] | undefined) || []).map((m) => ({
               from: String(m.from ?? ''),
               to: String(m.to ?? ''),
@@ -751,23 +804,43 @@ function reverseConfig(kind: FlowNodeKind, raw: Json, nodeId: string, edges: Flo
           .map((v) => ({
             field: String(v.field ?? ''),
             label: v.label == null ? '' : String(v.label),
+            ...(v.comment ? { comment: String(v.comment) } : {}),
           }))
           .filter((v) => v.field),
         nameOutput: String(raw.nameOutput ?? '').trim(),
+        ...(raw.nameComment ? { nameComment: String(raw.nameComment) } : {}),
         valueOutput: String(raw.valueOutput ?? '').trim(),
+        ...(raw.valueComment ? { valueComment: String(raw.valueComment) } : {}),
         valueType,
         skipNull: Boolean(raw.skipNull),
       };
     }
-    case 'replaceInString':
+    case 'replaceInString': {
+      // 新契约 rules；旧单条 search/replacement/useRegex 首次读取时转成一条规则。
+      const rawRules = (raw.rules as Json[] | undefined) || [];
+      const rules = rawRules.length
+        ? rawRules.map((r) => ({
+            search: String(r.search ?? ''),
+            replacement: String(r.replacement ?? ''),
+            useRegex: Boolean(r.useRegex),
+          }))
+        : raw.search != null || raw.replacement != null || raw.useRegex != null
+          ? [
+              {
+                search: String(raw.search ?? ''),
+                replacement: String(raw.replacement ?? ''),
+                useRegex: Boolean(raw.useRegex),
+              },
+            ]
+          : [];
       return {
         alias: raw.alias ?? 'a',
         field: String(raw.field ?? '').trim(),
         output: String(raw.output ?? '').trim(),
-        search: String(raw.search ?? ''),
-        replacement: String(raw.replacement ?? ''),
-        useRegex: Boolean(raw.useRegex),
+        ...(raw.comment ? { comment: String(raw.comment) } : {}),
+        rules,
       };
+    }
     case 'llm': {
       const num = (value: unknown, fallback: number) => {
         const n = Number(value);
@@ -792,6 +865,7 @@ function reverseConfig(kind: FlowNodeKind, raw: Json, nodeId: string, edges: Flo
         inputFields,
         inputVariables,
         outputField: String(raw.outputField ?? '').trim(),
+        ...(raw.outputComment ? { outputComment: String(raw.outputComment) } : {}),
         enumValues: ((raw.enumValues as unknown[] | undefined) || [])
           .map((v) => String(v ?? '').trim())
           .filter(Boolean),
@@ -822,6 +896,7 @@ function reverseConfig(kind: FlowNodeKind, raw: Json, nodeId: string, edges: Flo
         pivotValues: ((raw.pivotValues as Json[] | undefined) || []).map((p) => ({
           value: p.value == null ? '' : String(p.value),
           output: String(p.output ?? ''),
+          ...(p.comment ? { comment: String(p.comment) } : {}),
         })),
       };
     }
@@ -833,12 +908,14 @@ function reverseConfig(kind: FlowNodeKind, raw: Json, nodeId: string, edges: Flo
           field: String(g.field ?? ''),
           alias: String(g.alias ?? g.field ?? ''),
           type: g.type as string | undefined,
+          ...(g.comment ? { comment: String(g.comment) } : {}),
         })),
         aggregates: ((raw.aggregates as Json[] | undefined) || []).map((a) => ({
           field: String(a.field ?? ''),
           func: String(a.fn ?? a.func ?? 'SUM'),
           alias: String(a.alias ?? ''),
           type: a.type as string | undefined,
+          ...(a.comment ? { comment: String(a.comment) } : {}),
         })),
         having: conditionRows(raw.having),
         limit: (raw.limit as number | null) ?? null,
@@ -854,6 +931,7 @@ function reverseConfig(kind: FlowNodeKind, raw: Json, nodeId: string, edges: Flo
           alias: String(p.alias ?? p.field ?? ''),
           keep: p.keep !== false,
           type: p.type as string | undefined,
+          ...(p.comment ? { comment: String(p.comment) } : {}),
         };
       });
       return {
@@ -879,6 +957,7 @@ function reverseConfig(kind: FlowNodeKind, raw: Json, nodeId: string, edges: Flo
           // 兼容旧 dag：旧格式用 target/sources 存输出名与来源字段
           name: String(t.name ?? t.target ?? ''),
           type: t.type as string | undefined,
+          ...(t.comment ? { comment: String(t.comment) } : {}),
           sources:
             (t.mapping as Record<string, string | null> | undefined) ??
             (t.sources as Record<string, string | null> | undefined) ??
@@ -904,6 +983,7 @@ function reverseConfig(kind: FlowNodeKind, raw: Json, nodeId: string, edges: Flo
             source: String(m.source ?? ''),
             target: String(m.target ?? m.source ?? ''),
             type: m.type == null ? undefined : String(m.type),
+            ...(m.comment ? { comment: String(m.comment) } : {}),
           }))
           .filter((m) => m.source),
         tableModel: model === 'UNIQUE' || model === 'DUPLICATE' ? model : null,

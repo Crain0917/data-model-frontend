@@ -214,7 +214,12 @@ export default function SinkPanel(props: PanelProps) {
         ...cfg,
         fieldMapping: upstreamFields
           .filter((f) => !HIDDEN.has(f.name))
-          .map((f) => ({ source: f.name, target: f.name, type: f.type })),
+          .map((f) => ({
+            source: f.name,
+            target: f.name,
+            type: f.type,
+            comment: '',
+          })),
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -224,7 +229,12 @@ export default function SinkPanel(props: PanelProps) {
     const apply = () => {
       const fieldMapping: SinkFieldMapping[] = upstreamFields
         .filter((f) => !HIDDEN.has(f.name))
-        .map((f) => ({ source: f.name, target: f.name, type: f.type }));
+        .map((f) => ({
+          source: f.name,
+          target: f.name,
+          type: f.type,
+          comment: '',
+        }));
       const nextTargets = new Set(fieldMapping.map((m) => m.target));
       const nextKeys = (cfg.keyColumns || []).filter((k) => nextTargets.has(k));
       const dropped = (cfg.keyColumns || []).filter((k) => !nextTargets.has(k));
@@ -255,6 +265,11 @@ export default function SinkPanel(props: PanelProps) {
 
   const setMapping = (index: number, target: string) => {
     const next = cfg.fieldMapping.map((m, i) => (i === index ? { ...m, target } : m));
+    patch({ fieldMapping: next });
+  };
+
+  const setMappingComment = (index: number, comment: string) => {
+    const next = cfg.fieldMapping.map((m, i) => (i === index ? { ...m, comment } : m));
     patch({ fieldMapping: next });
   };
 
@@ -638,26 +653,37 @@ export default function SinkPanel(props: PanelProps) {
               </div>
             ) : null}
             <div className="field-table">
-              <div className="field-row field-row--head" style={{ gridTemplateColumns: '1fr 1fr 92px' }}>
+              <div className="field-row field-row--head" style={{ gridTemplateColumns: '1fr 1fr 76px' }}>
                 <span>上游字段</span>
-                <span>目标字段</span>
+                <span>目标字段 / 输出名称</span>
                 <span>类型</span>
               </div>
-              {cfg.fieldMapping.map((m: SinkFieldMapping, i: number) => (
+              {cfg.fieldMapping.map((m: SinkFieldMapping, i: number) => {
+                const sourceField = upstreamFields.find((field) => field.name === m.source);
+                return (
                 <div key={`${m.source}-${i}`}>
-                  <div className="field-row" style={{ gridTemplateColumns: '1fr 1fr 92px' }}>
+                  <div className="field-row" style={{ gridTemplateColumns: '1fr 1fr 76px' }}>
                     <span
                       className="f-name"
-                      title={fieldLabel(upstreamFields.find((field) => field.name === m.source) || { name: m.source })}
+                      title={fieldLabel(sourceField || { name: m.source })}
                     >
-                      {fieldLabel(upstreamFields.find((field) => field.name === m.source) || { name: m.source })}
+                      {fieldLabel(sourceField || { name: m.source })}
                     </span>
-                    <Input
-                      size="small"
-                      value={m.target}
-                      status={errors[`mapping_${i}`] ? 'error' : undefined}
-                      onChange={(e) => setMapping(i, e.target.value)}
-                    />
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      <Input
+                        size="small"
+                        value={m.target}
+                        placeholder="目标字段（物理）"
+                        status={errors[`mapping_${i}`] ? 'error' : undefined}
+                        onChange={(e) => setMapping(i, e.target.value)}
+                      />
+                      <Input
+                        size="small"
+                        value={m.comment ?? ''}
+                        placeholder="输出名称"
+                        onChange={(e) => setMappingComment(i, e.target.value)}
+                      />
+                    </div>
                     <span className="f-type" title={typeTooltip(m.type, displayDorisType(m.type))}>
                       {displayDorisType(m.type) || '—'}
                     </span>
@@ -671,7 +697,8 @@ export default function SinkPanel(props: PanelProps) {
                     </div>
                   ) : null}
                 </div>
-              ))}
+                );
+              })}
             </div>
             {!staleMapping && errors.mapping ? (
               <div className="form-hint" style={{ color: 'var(--danger)', marginTop: 4 }}>

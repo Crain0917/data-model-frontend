@@ -268,6 +268,16 @@ function replaceNullIssues(
     })
     .map((r) => String(r.field));
   if (nonNumeric.length) issues.push(`非数字字段只能选择「自定义值」：${nonNumeric.join('、')}`);
+  const statOnEmpty = rules
+    .filter((r) => {
+      const match = String(r.match || 'NULL').toUpperCase();
+      const strategy = String(r.strategy || 'VALUE').toUpperCase();
+      return match !== 'NULL' && strategy !== 'VALUE';
+    })
+    .map((r) => String(r.field));
+  if (statOnEmpty.length) {
+    issues.push(`匹配空字符串/两者时只能选择「自定义值」：${statOnEmpty.join('、')}`);
+  }
   const upNames = new Set(upFields.map((f) => f.name.toLowerCase()));
   const added = rules
     .map((r) => String(r.output || '').trim())
@@ -353,16 +363,17 @@ function splitFieldsIssues(
   if (indices.some((i) => !Number.isInteger(i) || i < 1)) issues.push('片段序号必须是从 1 开始的整数');
   const dupIdx = duplicateNames(indices.map((i) => String(i)));
   if (dupIdx.length) issues.push(`片段序号重复：${dupIdx.join('、')}`);
-  const outs = parts.map((p) => String(p.output || '').trim());
-  if (outs.some((o) => !o)) issues.push('片段输出列名不能为空');
+  const outs = parts
+    .map((p) => String(p.output || '').trim())
+    .filter(Boolean);
   const dupOut = duplicateNames(outs);
-  if (dupOut.length) issues.push(`片段输出列名重复：${dupOut.join('、')}`);
+  if (dupOut.length) issues.push(`片段输出名称重复：${dupOut.join('、')}`);
   const remaining = cfg.keepOriginal === false
     ? upFields.filter((f) => f.name.toLowerCase() !== field.toLowerCase())
     : upFields;
   const remainingNames = new Set(remaining.map((f) => f.name.toLowerCase()));
-  const conflict = [...new Set(outs.filter((o) => o && remainingNames.has(o.toLowerCase())))];
-  if (conflict.length) issues.push(`输出列与已有列重名：${conflict.join('、')}`);
+  const conflict = [...new Set(outs.filter((o) => remainingNames.has(o.toLowerCase())))];
+  if (conflict.length) issues.push(`输出名称与已有列冲突：${conflict.join('、')}`);
   return issues;
 }
 
@@ -383,10 +394,11 @@ function splitToRowsIssues(
     issues.push(`字段不存在：${field}`);
   }
   if (!delimiter) issues.push('分隔符不能为空');
-  if (!output) issues.push('拆分值输出列名不能为空');
-  const inPlace = Boolean(field) && output.toLowerCase() === field.toLowerCase();
+  const appendAsNewColumn =
+    Boolean(cfg.appendAsNewColumn) ||
+    (Boolean(output) && output.toLowerCase() !== field.toLowerCase());
   let resultNames: string[];
-  if (inPlace) {
+  if (!appendAsNewColumn) {
     resultNames = upFields.map((f) => f.name);
   } else {
     const remaining = cfg.keepOriginal === false
@@ -396,7 +408,7 @@ function splitToRowsIssues(
     if (output && remainingNames.has(output.toLowerCase())) {
       issues.push(`输出列与已有列重名：${output}`);
     }
-    resultNames = [...remaining.map((f) => f.name), output];
+    resultNames = [...remaining.map((f) => f.name), output].filter(Boolean);
   }
   if (position) {
     if (resultNames.some((n) => n.toLowerCase() === position.toLowerCase())) {
@@ -593,11 +605,11 @@ function rowsToColumnsIssues(
   const pivots = ((cfg.pivotValues || []) as Array<Record<string, any>>);
   if (!pivots.length) issues.push('行转列至少需要 1 个透视取值');
   const outputs = pivots.map((p) => String(p.output || '').trim());
-  if (outputs.some((o) => !o)) issues.push('透视取值的输出列名不能为空');
+  if (outputs.some((o) => !o)) issues.push('透视取值的输出名称不能为空');
   const dupOut = duplicateNames(outputs);
-  if (dupOut.length) issues.push(`透视输出列重名：${dupOut.join('、')}`);
+  if (dupOut.length) issues.push(`透视输出名称重复：${dupOut.join('、')}`);
   const groupConflict = [...new Set(outputs.filter((o) => o && groupSet.has(o.toLowerCase())))];
-  if (groupConflict.length) issues.push(`透视输出列与分组字段重名：${groupConflict.join('、')}`);
+  if (groupConflict.length) issues.push(`透视输出名称与分组字段冲突：${groupConflict.join('、')}`);
   const pivotColumn = fieldOf(upFields, pivotField);
   if (pivotColumn && isNumericType(pivotColumn.type)) {
     const badValues = pivots
@@ -609,6 +621,15 @@ function rowsToColumnsIssues(
     if (badValues.length) issues.push(`数字透视字段的取值必须是数字：${badValues.join('、')}`);
   }
   return issues;
+}
+
+function replaceInStringRules(cfg: Record<string, any>): Array<Record<string, any>> {
+  if (Array.isArray(cfg.rules)) return cfg.rules as Array<Record<string, any>>;
+  // 兼容旧的单条 search/replacement/useRegex。
+  if (cfg.search != null || cfg.replacement != null || cfg.useRegex != null) {
+    return [{ search: cfg.search ?? '', replacement: cfg.replacement ?? '', useRegex: Boolean(cfg.useRegex) }];
+  }
+  return [];
 }
 
 function replaceInStringIssues(
@@ -624,14 +645,17 @@ function replaceInStringIssues(
   if (!field) issues.push('未选择输入字段');
   else if (!column) issues.push(`字段不存在：${field}`);
   else if (!isStringType(column.type)) issues.push(`输入字段必须是字符串类型：${field}`);
-  if (!String(cfg.search ?? '').length) issues.push('查找内容不能为空');
-  if (cfg.useRegex && String(cfg.search ?? '').length) {
+  const rules = replaceInStringRules(cfg);
+  const active = rules.filter((rule) => String(rule.search ?? '').length > 0);
+  if (!active.length) issues.push('至少一条替换规则需填写查找内容');
+  active.forEach((rule) => {
+    if (!rule.useRegex) return;
     try {
-      new RegExp(String(cfg.search));
+      new RegExp(String(rule.search));
     } catch (e) {
       issues.push(`正则表达式无效：${(e as Error).message}`);
     }
-  }
+  });
   const output = String(cfg.output || '').trim();
   if (output && field && output.toLowerCase() !== field.toLowerCase()) {
     const upNames = new Set(upFields.map((f) => f.name.toLowerCase()));
@@ -705,9 +729,9 @@ function llmIssues(
   }
 
   const outputField = String(cfg.outputField || '').trim();
-  if (!outputField) issues.push('输出字段名不能为空');
+  if (!outputField) issues.push('输出名称不能为空');
   else if (upFields.some((f) => f.name.toLowerCase() === outputField.toLowerCase())) {
-    issues.push(`输出字段与上游已有列重名：${outputField}`);
+    issues.push(`输出名称与上游已有列冲突：${outputField}`);
   }
 
   if (!String(cfg.endpoint || '').trim()) issues.push('模型 endpoint 不能为空');
@@ -763,16 +787,7 @@ export function dagWarnings(nodes: FlowNode[], edges: FlowEdge[]): string[] {
       if (incoming.length !== 2) warnings.push(`节点「${node.data.label}」需要恰好 2 条入线（当前 ${incoming.length} 条）`);
       if (!(cfg.keys || []).length) warnings.push(`节点「${node.data.label}」Join 至少需要 1 个等值 Key`);
     }
-    if (node.data.kind === 'convert') {
-      const rows = ((cfg.conversions || []) as Array<{ field?: string; targetType?: string; remove?: boolean }>)
-        .filter((r) => r.field);
-      const configured = rows.filter((r) => r.remove || String(r.targetType || '').trim());
-      if (!configured.length) {
-        warnings.push(`节点「${node.data.label}」尚未配置任何类型转换`);
-      } else if (rows.some((r) => !r.remove && !String(r.targetType || '').trim())) {
-        warnings.push(`节点「${node.data.label}」存在未选择目标类型的字段`);
-      }
-    }
+    // 类型转换：未选择目标类型即原样透传，属于正常配置，不产生待检查项。
     if (node.data.kind === 'calculator') {
       for (const issue of calculatorIssues(cfg, node, nodes, edges)) {
         warnings.push(`节点「${node.data.label}」${issue}`);
@@ -859,14 +874,9 @@ export function nodeWarning(node: FlowNode, nodes: FlowNode[], edges: FlowEdge[]
       if (incoming.length !== 2) return `需要恰好 2 条入线（当前 ${incoming.length} 条）`;
       if (!(cfg.keys || []).length) return 'Join 至少需要 1 个等值 Key';
       return null;
-    case 'convert': {
-      const rows = ((cfg.conversions || []) as Array<{ field?: string; targetType?: string; remove?: boolean }>)
-        .filter((r) => r.field);
-      const configured = rows.filter((r) => r.remove || String(r.targetType || '').trim());
-      if (!configured.length) return '尚未配置任何类型转换';
-      if (rows.some((r) => !r.remove && !String(r.targetType || '').trim())) return '存在未选择目标类型的字段';
+    case 'convert':
+      // 未选择目标类型即原样透传，并非待检查项。
       return null;
-    }
     case 'calculator': {
       const issues = calculatorIssues(cfg, node, nodes, edges);
       return issues.length ? issues[0] : null;

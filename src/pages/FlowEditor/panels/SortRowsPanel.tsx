@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button, Input, Select, Switch } from 'antd';
 import { DeleteOutlined, HolderOutlined, PlusOutlined, TableOutlined } from '@ant-design/icons';
 import type {
@@ -9,6 +9,7 @@ import type {
   SortRowsConfig,
 } from '../../../types';
 import { findUpstream, outputFields } from '../../../utils/dagUtils';
+import { newPhysicalName, resolvePhysicalName, stablePhysicalName } from '../../../utils/fieldNaming';
 import {
   DangerLine,
   NodeCommon,
@@ -26,12 +27,35 @@ const RANK_FUNCS: Array<{ value: GroupRankFunction; label: string; desc: string 
   { value: 'DENSE_RANK', label: 'DENSE_RANK()', desc: '同分同名次，后面不跳号（1,1,2,3）' },
 ];
 
-function normalize(cfg: Partial<SortRowsConfig>): SortRowsConfig {
+function resolveOutput(
+  rawOutput: unknown,
+  rawComment: unknown,
+  nodeId: string,
+  kind: string,
+  prefix: string,
+): { output: string; comment: string } {
+  const output = String(rawOutput || '');
+  const comment = String(rawComment || '');
+  if (!output.trim() && !comment.trim()) return { output, comment };
+  const resolved = resolvePhysicalName(output, `${nodeId}|${kind}|${output}|${comment}`, prefix);
+  // 只保留用户实际填写的展示名（或旧配置里的中文输出名），不用物理列名兜底；
+  // 兼容旧版本把兜底物理名写进 comment 的配置。
+  const typed = comment.trim() && comment.trim() !== resolved.name ? comment.trim() : '';
+  return {
+    output: resolved.name,
+    comment: typed || resolved.legacy || '',
+  };
+}
+
+function normalize(cfg: Partial<SortRowsConfig>, nodeId: string): SortRowsConfig {
   const fn = String(cfg.groupFunction || 'ROW_NUMBER').toUpperCase();
+  const sequence = resolveOutput(cfg.sequenceOutput, cfg.sequenceComment, nodeId, 'seq', 'seq');
+  const group = resolveOutput(cfg.groupOutput, cfg.groupComment, nodeId, 'rn', 'rn');
   return {
     alias: cfg.alias || 'a',
     sequenceEnabled: Boolean(cfg.sequenceEnabled),
-    sequenceOutput: String(cfg.sequenceOutput || ''),
+    sequenceOutput: sequence.output,
+    sequenceComment: sequence.comment,
     simpleEnabled: Boolean(cfg.simpleEnabled),
     keys: (cfg.keys || []).map((k) => ({
       field: String(k.field || ''),
@@ -45,7 +69,8 @@ function normalize(cfg: Partial<SortRowsConfig>): SortRowsConfig {
       direction: String(k.direction || 'ASC').toUpperCase() === 'DESC' ? 'DESC' : 'ASC',
     })),
     groupFunction: (['ROW_NUMBER', 'RANK', 'DENSE_RANK'].includes(fn) ? fn : 'ROW_NUMBER') as GroupRankFunction,
-    groupOutput: String(cfg.groupOutput || ''),
+    groupOutput: group.output,
+    groupComment: group.comment,
   };
 }
 
@@ -125,11 +150,12 @@ export default function SortRowsPanel({
   edges,
   flowId,
   onConfig,
+  onConfigSilent,
   onMeta,
   onPreviewSql,
   onPreviewData,
 }: PanelProps) {
-  const cfg = normalize(node.data.config as Partial<SortRowsConfig>);
+  const cfg = normalize(node.data.config as Partial<SortRowsConfig>, node.id);
   const upstream = findUpstream(node.id, nodes, edges);
   const upFields: FieldDef[] = upstream ? outputFields(upstream, nodes, edges) : [];
   const keys = cfg.keys.filter((k) => k.field) as SortKey[];
@@ -138,6 +164,18 @@ export default function SortRowsPanel({
   const patch = (p: Partial<SortRowsConfig>) => onConfig({ ...cfg, ...p });
   const keyDrag = useDragSort(cfg.keys, (next) => patch({ keys: next }));
   const groupDrag = useDragSort(cfg.groupOrderBy, (next) => patch({ groupOrderBy: next }));
+
+  useEffect(() => {
+    const next: Partial<SortRowsConfig> = {};
+    if (cfg.sequenceEnabled && !cfg.sequenceOutput) {
+      next.sequenceOutput = stablePhysicalName(`${node.id}|seq`, 'seq');
+    }
+    if (cfg.groupEnabled && !cfg.groupOutput) {
+      next.groupOutput = stablePhysicalName(`${node.id}|rn`, 'rn');
+    }
+    if (Object.keys(next).length) (onConfigSilent || onConfig)({ ...cfg, ...next });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [node.id, cfg.sequenceEnabled, cfg.groupEnabled, cfg.sequenceOutput, cfg.groupOutput]);
 
   const updateKey = (index: number, p: Partial<SortKey>) => {
     patch({ keys: cfg.keys.map((k, i) => (i === index ? { ...k, ...p } : k)) });
@@ -198,7 +236,17 @@ export default function SortRowsPanel({
               <Switch
                 size="small"
                 checked={cfg.sequenceEnabled}
-                onChange={(v) => patch({ sequenceEnabled: v })}
+                onChange={(v) =>
+                  patch({
+                    sequenceEnabled: v,
+                    ...(v && !cfg.sequenceOutput
+                      ? {
+                          sequenceOutput: newPhysicalName('seq'),
+                          sequenceComment: cfg.sequenceComment || '',
+                        }
+                      : {}),
+                  })
+                }
               />
               <span style={{ fontSize: 11 }}>展示排序字段</span>
             </div>
@@ -209,13 +257,20 @@ export default function SortRowsPanel({
         {cfg.sequenceEnabled ? (
           <>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <span className="form-hint">顺序列名</span>
+              <span className="form-hint">顺序名称</span>
               <Input
                 size="small"
-                value={cfg.sequenceOutput}
-                placeholder="seq_no"
+                value={cfg.sequenceComment ?? ''}
+                placeholder="不填默认与输出列名一致"
                 style={{ width: 180 }}
-                onChange={(e) => patch({ sequenceOutput: e.target.value })}
+                onChange={(e) =>
+                  patch({
+                    sequenceComment: e.target.value,
+                    ...(cfg.sequenceOutput
+                      ? {}
+                      : { sequenceOutput: newPhysicalName('seq') }),
+                  })
+                }
               />
             </div>
             <div className="form-hint" style={{ marginTop: 6 }}>
@@ -458,18 +513,22 @@ export default function SortRowsPanel({
             </div>
 
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 10 }}>
-              <span className="form-hint">名次列名</span>
+              <span className="form-hint">名次名称</span>
               <Input
                 size="small"
-                value={cfg.groupOutput}
-                placeholder="rn"
+                value={cfg.groupComment ?? ''}
+                placeholder="不填默认与输出列名一致"
                 style={{ width: 180 }}
-                onChange={(e) => patch({ groupOutput: e.target.value })}
+                onChange={(e) =>
+                  patch({
+                    groupComment: e.target.value,
+                    ...(cfg.groupOutput ? {} : { groupOutput: newPhysicalName('rn') }),
+                  })
+                }
               />
               <span className="mini-tag">BIGINT</span>
             </div>
             {!cfg.partitionBy.length ? <WarningLine>组内排序至少需要 1 个分区字段。</WarningLine> : null}
-            {!cfg.groupOutput.trim() ? <WarningLine>组内名次列名不能为空。</WarningLine> : null}
           </>
         ) : (
           <div className="form-hint">关闭时不输出组内名次列。</div>
@@ -478,9 +537,6 @@ export default function SortRowsPanel({
 
       {!cfg.sequenceEnabled && !cfg.simpleEnabled && !cfg.groupEnabled ? (
         <WarningLine>三部分全部关闭时节点为纯透传，SQL 合法但不改变数据。</WarningLine>
-      ) : null}
-      {cfg.sequenceEnabled && !cfg.sequenceOutput.trim() ? (
-        <DangerLine>已开启顺序列，但顺序列名为空。</DangerLine>
       ) : null}
       {cfg.sequenceEnabled &&
       !((cfg.simpleEnabled && cfg.keys.some((key) => key.field.trim())) || cfg.groupEnabled) ? (

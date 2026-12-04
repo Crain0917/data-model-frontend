@@ -28,6 +28,7 @@ import type {
   ValueMapperConfig,
 } from '../types';
 import { DEFAULT_NODE_NAME, NODE_META } from './nodeMeta';
+import { defaultComment, resolvePhysicalName } from './fieldNaming';
 
 /** 需求-2026-11-26 §5.7 默认 Prompt，LLM 面板「恢复默认模板」共用。 */
 export const DEFAULT_LLM_PROMPT = [
@@ -99,6 +100,7 @@ export function defaultConfig(kind: FlowNodeKind): Record<string, unknown> {
         field: '',
         delimiter: '',
         output: '',
+        appendAsNewColumn: false,
         keepOriginal: true,
         trim: true,
         dropEmpty: false,
@@ -145,9 +147,7 @@ export function defaultConfig(kind: FlowNodeKind): Record<string, unknown> {
         alias: 'a',
         field: '',
         output: '',
-        search: '',
-        replacement: '',
-        useRegex: false,
+        rules: [{ search: '', replacement: '', useRegex: false }],
       };
     case 'llm':
       return {
@@ -332,12 +332,39 @@ function replaceNullOutputType(rule: ReplaceNullRule, sourceType: string): strin
   return strategy === 'AVG' || strategy === 'MEDIAN' ? 'DOUBLE' : sourceType;
 }
 
+/** 所有算子输出的字段都必须带 comment，保证下游统一展示 comment(name)。 */
+function withComment(field: FieldDef): FieldDef {
+  const comment = (field.comment || '').trim() || field.name;
+  return field.comment === comment ? field : { ...field, comment };
+}
+
+function computedField(
+  rawName: string,
+  type: string,
+  comment: unknown,
+  seed: string,
+  prefix: string,
+): FieldDef {
+  const resolved = resolvePhysicalName(rawName, seed, prefix);
+  return {
+    name: resolved.name,
+    type,
+    comment: defaultComment(comment, resolved.legacy || rawName, resolved.name),
+  };
+}
+
+function renamedComment(name: string, sourceName: string, upstreamComment: unknown): string {
+  return name === sourceName
+    ? String(upstreamComment || '').trim() || sourceName
+    : name;
+}
+
 export function outputFields(node: FlowNode, nodes: FlowNode[], edges: FlowEdge[], depth = 0): FieldDef[] {
   if (depth > 12) return [];
   const cfg = node.data.config as Record<string, any>;
   switch (node.data.kind) {
     case 'source':
-      return (cfg.fields || []) as FieldDef[];
+      return ((cfg.fields || []) as FieldDef[]).map(withComment);
     case 'filter': {
       const f = cfg as FilterConfig;
       const upstream = findUpstream(node.id, nodes, edges);
@@ -349,7 +376,8 @@ export function outputFields(node: FlowNode, nodes: FlowNode[], edges: FlowEdge[
           return {
             name,
             type: field.type,
-            ...(name === field.name && field.comment ? { comment: field.comment } : {}),
+            ...(field.sourceType ? { sourceType: field.sourceType } : {}),
+            comment: defaultComment(row?.comment, null, renamedComment(name, field.name, field.comment)),
           };
         });
       }
@@ -361,7 +389,8 @@ export function outputFields(node: FlowNode, nodes: FlowNode[], edges: FlowEdge[
           return {
             name,
             type: s.type || up?.type || 'VARCHAR',
-            ...(name === s.field && up?.comment ? { comment: up.comment } : {}),
+            ...(up?.sourceType ? { sourceType: up.sourceType } : {}),
+            comment: defaultComment(s.comment, null, renamedComment(name, s.field, up?.comment)),
           };
         });
     }
@@ -374,14 +403,14 @@ export function outputFields(node: FlowNode, nodes: FlowNode[], edges: FlowEdge[
         conversions.find((row) => row.field === name) ||
         conversions.find((row) => row.field.toLowerCase() === name.toLowerCase());
       return upFields
-        .map((field) => {
+        .map((field): FieldDef | null => {
           const row = match(field.name);
           if (row?.remove) return null;
           const name = row?.output || field.name;
           return {
             name,
             type: convertOutputType(row, field.type),
-            ...(name === field.name && field.comment ? { comment: field.comment } : {}),
+            comment: defaultComment(row?.comment, null, renamedComment(name, field.name, field.comment)),
           };
         })
         .filter((f): f is FieldDef => Boolean(f));
@@ -392,8 +421,16 @@ export function outputFields(node: FlowNode, nodes: FlowNode[], edges: FlowEdge[
       const upFields = upstream ? outputFields(upstream, nodes, edges, depth + 1) : [];
       const added = (c.calculations || [])
         .filter((row) => String(row.output || '').trim())
-        .map((row) => ({ name: row.output.trim(), type: calcOutputType(row) }));
-      return [...upFields, ...added];
+        .map((row, index) =>
+          computedField(
+            row.output,
+            calcOutputType(row),
+            row.comment,
+            `${node.id}|calc|${index}|${row.operation}|${row.fieldA}|${row.fieldB}|${row.fieldC || ''}`,
+            'calc',
+          ),
+        );
+      return [...upFields.map(withComment), ...added];
     }
     case 'formula': {
       const f = cfg as FormulaConfig;
@@ -401,8 +438,16 @@ export function outputFields(node: FlowNode, nodes: FlowNode[], edges: FlowEdge[
       const upFields = upstream ? outputFields(upstream, nodes, edges, depth + 1) : [];
       const added = (f.formulas || [])
         .filter((row) => String(row.output || '').trim())
-        .map((row) => ({ name: row.output.trim(), type: formulaOutputType(row) }));
-      return [...upFields, ...added];
+        .map((row, index) =>
+          computedField(
+            row.output,
+            formulaOutputType(row),
+            row.comment,
+            `${node.id}|formula|${index}|${row.expression}`,
+            'calc',
+          ),
+        );
+      return [...upFields.map(withComment), ...added];
     }
     case 'replaceNull': {
       const r = cfg as ReplaceNullConfig;
@@ -414,21 +459,24 @@ export function outputFields(node: FlowNode, nodes: FlowNode[], edges: FlowEdge[
         rules.find((row) => row.field.toLowerCase() === name.toLowerCase());
       const inPlace = upFields.map((field) => {
         const rule = findRule(field.name);
-        if (!rule || !ruleReplacesInPlace(rule)) return field;
+        if (!rule || !ruleReplacesInPlace(rule)) return withComment(field);
         return {
           name: field.name,
           type: replaceNullOutputType(rule, field.type),
-          ...(field.comment ? { comment: field.comment } : {}),
+          comment: defaultComment(rule.comment, null, field.comment || field.name),
         };
       });
       const added = rules
         .filter((rule) => !ruleReplacesInPlace(rule))
-        .map((rule) => {
+        .map((rule, index) => {
           const src = upFields.find((f) => f.name === rule.field);
-          return {
-            name: String(rule.output).trim(),
-            type: replaceNullOutputType(rule, src?.type || 'STRING'),
-          };
+          return computedField(
+            rule.output,
+            replaceNullOutputType(rule, src?.type || 'STRING'),
+            rule.comment,
+            `${node.id}|null|${index}|${rule.field}|${rule.output}`,
+            'calc',
+          );
         });
       return [...inPlace, ...added];
     }
@@ -436,14 +484,24 @@ export function outputFields(node: FlowNode, nodes: FlowNode[], edges: FlowEdge[
       const s = cfg as SortRowsConfig;
       const upstream = findUpstream(node.id, nodes, edges);
       const upFields = upstream ? outputFields(upstream, nodes, edges, depth + 1) : [];
-      const result = [...upFields];
+      const result = upFields.map(withComment);
       const simpleKeys = (s.keys || []).filter((key) => String(key.field || '').trim());
       const hasFinalOrder = (s.simpleEnabled && simpleKeys.length > 0) || s.groupEnabled;
       if (s.sequenceEnabled && hasFinalOrder && String(s.sequenceOutput || '').trim()) {
-        result.push({ name: String(s.sequenceOutput).trim(), type: 'BIGINT' });
+        result.push(
+          computedField(
+            s.sequenceOutput,
+            'BIGINT',
+            s.sequenceComment,
+            `${node.id}|seq|${s.sequenceOutput}`,
+            'seq',
+          ),
+        );
       }
       if (s.groupEnabled && String(s.groupOutput || '').trim()) {
-        result.push({ name: String(s.groupOutput).trim(), type: 'BIGINT' });
+        result.push(
+          computedField(s.groupOutput, 'BIGINT', s.groupComment, `${node.id}|rank|${s.groupOutput}`, 'rn'),
+        );
       }
       return result;
     }
@@ -451,12 +509,21 @@ export function outputFields(node: FlowNode, nodes: FlowNode[], edges: FlowEdge[
       const s = cfg as SplitFieldsConfig;
       const upstream = findUpstream(node.id, nodes, edges);
       const upFields = upstream ? outputFields(upstream, nodes, edges, depth + 1) : [];
-      const base = s.keepOriginal === false
+      const base = (s.keepOriginal === false
         ? upFields.filter((f) => f.name.toLowerCase() !== String(s.field || '').toLowerCase())
-        : upFields;
+        : upFields
+      ).map(withComment);
       const added = (s.parts || [])
         .filter((p) => String(p.output || '').trim())
-        .map((p) => ({ name: String(p.output).trim(), type: 'STRING' }));
+        .map((p, index) =>
+          computedField(
+            p.output,
+            'STRING',
+            p.comment,
+            `${node.id}|split|${index}|${p.index}|${p.output}`,
+            'split',
+          ),
+        );
       return [...base, ...added];
     }
     case 'splitFieldsToRows': {
@@ -464,23 +531,52 @@ export function outputFields(node: FlowNode, nodes: FlowNode[], edges: FlowEdge[
       const upstream = findUpstream(node.id, nodes, edges);
       const upFields = upstream ? outputFields(upstream, nodes, edges, depth + 1) : [];
       const field = String(s.field || '').trim();
-      const out = String(s.output || '').trim() || field;
-      const inPlace = Boolean(field) && out.toLowerCase() === field.toLowerCase();
+      const out = String(s.output || '').trim();
+      const appendAsNewColumn =
+        Boolean(s.appendAsNewColumn) ||
+        (Boolean(out) && out.toLowerCase() !== field.toLowerCase());
       let result: FieldDef[];
-      if (inPlace) {
+      if (!appendAsNewColumn) {
         result = upFields.map((f) =>
           f.name.toLowerCase() === field.toLowerCase()
-            ? { name: f.name, type: 'STRING', ...(f.comment ? { comment: f.comment } : {}) }
-            : f,
+            ? {
+                name: f.name,
+                type: 'STRING',
+                comment: defaultComment(s.comment, null, f.comment || f.name),
+              }
+            : withComment(f),
         );
       } else {
-        const base = s.keepOriginal === false
+        const base = (s.keepOriginal === false
           ? upFields.filter((f) => f.name.toLowerCase() !== field.toLowerCase())
-          : upFields;
-        result = [...base, { name: out, type: 'STRING' }];
+          : upFields
+        ).map(withComment);
+        result = out && out.toLowerCase() !== field.toLowerCase()
+          ? [
+              ...base,
+              computedField(
+                out,
+                'STRING',
+                s.comment,
+                `${node.id}|splitrows|${field}|${out}`,
+                'split',
+              ),
+            ]
+          : base;
       }
       const position = String(s.positionOutput || '').trim();
-      if (position) result = [...result, { name: position, type: 'BIGINT' }];
+      if (position) {
+        result = [
+          ...result,
+          computedField(
+            position,
+            'BIGINT',
+            s.positionComment,
+            `${node.id}|splitpos|${position}`,
+            'pos',
+          ),
+        ];
+      }
       return result;
     }
     case 'valueMapper': {
@@ -493,39 +589,73 @@ export function outputFields(node: FlowNode, nodes: FlowNode[], edges: FlowEdge[
         rules.find((row) => row.field.toLowerCase() === name.toLowerCase());
       const inPlace = upFields.map((field) => {
         const rule = findRule(field.name);
-        if (!rule || !ruleReplacesInPlace(rule)) return field;
-        return { name: field.name, type: field.type, ...(field.comment ? { comment: field.comment } : {}) };
+        if (!rule || !ruleReplacesInPlace(rule)) return withComment(field);
+        return {
+          name: field.name,
+          type: field.type,
+          comment: defaultComment(rule.comment, null, field.comment || field.name),
+        };
       });
       const added = rules
         .filter((rule) => !ruleReplacesInPlace(rule))
-        .map((rule) => {
+        .map((rule, index) => {
           const src = upFields.find(
             (f) => f.name === rule.field || f.name.toLowerCase() === rule.field.toLowerCase(),
           );
-          return { name: String(rule.output).trim(), type: src?.type || 'STRING' };
+          return computedField(
+            rule.output,
+            src?.type || 'STRING',
+            rule.comment,
+            `${node.id}|map|${index}|${rule.field}|${rule.output}`,
+            'calc',
+          );
         });
       return [...inPlace, ...added];
     }
     case 'uniqueRows': {
       const upstream = findUpstream(node.id, nodes, edges);
       const upFields = upstream ? outputFields(upstream, nodes, edges, depth + 1) : [];
-      return upFields.filter((f) => f.name.toLowerCase() !== '__dm_rowid');
+      return upFields
+        .filter((f) => f.name.toLowerCase() !== '__dm_rowid')
+        .map(withComment);
     }
     case 'columnsToRows': {
       const c = cfg as ColumnsToRowsConfig;
       const upstream = findUpstream(node.id, nodes, edges);
       const upFields = upstream ? outputFields(upstream, nodes, edges, depth + 1) : [];
-      const keep = upFields.filter((f) =>
-        (c.keepFields || []).some((k) => String(k).toLowerCase() === f.name.toLowerCase()),
-      );
+      const keep = upFields
+        .filter((f) =>
+          (c.keepFields || []).some((k) => String(k).toLowerCase() === f.name.toLowerCase()),
+        )
+        .map(withComment);
       const rawType = String(c.valueType || 'STRING').toUpperCase();
       const valueType = rawType === 'DOUBLE' || rawType === 'BIGINT' ? rawType : 'STRING';
       // 不清空自动回填：名称为空时表示尚待用户填写（校验会阻断保存/预览）。
       const nameOut = String(c.nameOutput ?? '').trim();
       const valueOut = String(c.valueOutput ?? '').trim();
       const cols: FieldDef[] = [...keep];
-      if (nameOut) cols.push({ name: nameOut, type: 'STRING' });
-      if (valueOut) cols.push({ name: valueOut, type: valueType });
+      if (nameOut) {
+        cols.push(
+          computedField(
+            nameOut,
+            'STRING',
+            c.nameComment,
+            `${node.id}|c2r|name|${nameOut}`,
+            'c2r',
+          ),
+        );
+      }
+      if (valueOut) {
+        cols.push(
+          computedField(
+            valueOut,
+            valueType,
+            c.valueComment,
+            `${node.id}|c2r|value|${valueOut}`,
+            'c2r',
+          ),
+        );
+      }
       return cols;
     }
     case 'replaceInString': {
@@ -533,22 +663,35 @@ export function outputFields(node: FlowNode, nodes: FlowNode[], edges: FlowEdge[
       const upstream = findUpstream(node.id, nodes, edges);
       const upFields = upstream ? outputFields(upstream, nodes, edges, depth + 1) : [];
       const out = String(r.output || '').trim();
-      const inPlace = !out || out.toLowerCase() === String(r.field || '').trim().toLowerCase();
+      const field = String(r.field || '').trim();
+      const inPlace = !out || out.toLowerCase() === field.toLowerCase();
       if (inPlace) {
         return upFields.map((f) =>
-          f.name.toLowerCase() === String(r.field || '').trim().toLowerCase()
-            ? { name: f.name, type: 'STRING', ...(f.comment ? { comment: f.comment } : {}) }
-            : f,
+          f.name.toLowerCase() === field.toLowerCase()
+            ? {
+                name: f.name,
+                type: 'STRING',
+                comment: defaultComment(r.comment, null, f.comment || f.name),
+              }
+            : withComment(f),
         );
       }
-      return [...upFields, { name: out, type: 'STRING' }];
+      return [
+        ...upFields.map(withComment),
+        computedField(out, 'STRING', r.comment, `${node.id}|repl|${field}|${out}`, 'calc'),
+      ];
     }
     case 'llm': {
       const l = cfg as LlmConfig;
       const upstream = findUpstream(node.id, nodes, edges);
       const upFields = upstream ? outputFields(upstream, nodes, edges, depth + 1) : [];
       const out = String(l.outputField || '').trim();
-      return out ? [...upFields, { name: out, type: 'STRING' }] : upFields;
+      return out
+        ? [
+            ...upFields.map(withComment),
+            computedField(out, 'STRING', l.outputComment, `${node.id}|llm|${out}`, 'calc'),
+          ]
+        : upFields.map(withComment);
     }
     case 'rowsToColumns': {
       const r = cfg as RowsToColumnsConfig;
@@ -556,7 +699,8 @@ export function outputFields(node: FlowNode, nodes: FlowNode[], edges: FlowEdge[
       const upFields = upstream ? outputFields(upstream, nodes, edges, depth + 1) : [];
       const groups = (r.groupFields || [])
         .map((g) => upFields.find((f) => f.name.toLowerCase() === String(g).toLowerCase()))
-        .filter((f): f is FieldDef => Boolean(f));
+        .filter((f): f is FieldDef => Boolean(f))
+        .map(withComment);
       const sourceType =
         upFields.find(
           (f) => r.valueField && f.name.toLowerCase() === String(r.valueField).toLowerCase(),
@@ -572,7 +716,15 @@ export function outputFields(node: FlowNode, nodes: FlowNode[], edges: FlowEdge[
               : sourceType;
       const pivots = (r.pivotValues || [])
         .filter((p) => String(p.output || '').trim())
-        .map((p) => ({ name: String(p.output).trim(), type: pivotType }));
+        .map((p, index) =>
+          computedField(
+            p.output,
+            pivotType,
+            p.comment,
+            `${node.id}|pivot|${index}|${p.value}|${p.output}`,
+            'pivot',
+          ),
+        );
       return [...groups, ...pivots];
     }
     case 'groupBy': {
@@ -580,16 +732,32 @@ export function outputFields(node: FlowNode, nodes: FlowNode[], edges: FlowEdge[
       const upstream = findUpstream(node.id, nodes, edges);
       const upFields = upstream ? outputFields(upstream, nodes, edges, depth + 1) : [];
       return [
-        ...(g.groups || []).map((x) => {
-          const name = x.alias || x.field;
-          const src = upFields.find((field) => field.name === x.field);
+        ...(g.groups || []).map((x, index) => {
+          const raw = x.alias || x.field;
+          const resolved = resolvePhysicalName(raw, `${node.id}|group|${index}|${x.field}`, 'grp');
+          const src = upFields.find(
+            (field) => field.name === x.field || field.name.toLowerCase() === String(x.field).toLowerCase(),
+          );
           return {
-            name,
+            name: resolved.name,
             type: x.type || 'VARCHAR',
-            ...(name === x.field && src?.comment ? { comment: src.comment } : {}),
+            comment: defaultComment(
+              x.comment,
+              resolved.legacy || (raw !== x.field ? raw : null),
+              renamedComment(resolved.name, x.field, src?.comment),
+            ),
           };
         }),
-        ...(g.aggregates || []).map((x) => ({ name: x.alias || `${x.func.toLowerCase()}_${x.field}`, type: x.type || 'DOUBLE' })),
+        ...(g.aggregates || []).map((x, index) => {
+          const raw = x.alias || `${x.func.toLowerCase()}_${x.field}`;
+          return computedField(
+            raw,
+            x.type || 'DOUBLE',
+            x.comment,
+            `${node.id}|agg|${index}|${x.field}|${x.func}|${raw}`,
+            'agg',
+          );
+        }),
       ];
     }
     case 'join': {
@@ -601,16 +769,26 @@ export function outputFields(node: FlowNode, nodes: FlowNode[], edges: FlowEdge[
       const rightFields = rightUp ? outputFields(rightUp, nodes, edges, depth + 1) : [];
       return (j.projection || [])
         .filter((p) => p.keep)
-        .map((p) => {
+        .map((p, index) => {
           const pool = p.side === 'b' ? rightFields : leftFields;
           const src =
             pool.find((field) => field.name === p.field) ||
             pool.find((field) => field.name.toLowerCase() === p.field.toLowerCase());
-          const name = p.alias || p.field;
+          const raw = p.alias || p.field;
+          const resolved = resolvePhysicalName(
+            raw,
+            `${node.id}|join|${index}|${p.side}|${p.field}`,
+            'j',
+          );
+          const autoPrefixed = p.side === 'b' && raw === `b_${p.field}`;
           return {
-            name,
+            name: resolved.name,
             type: p.type || 'VARCHAR',
-            ...(name === p.field && src?.comment ? { comment: src.comment } : {}),
+            comment: defaultComment(
+              p.comment,
+              autoPrefixed ? null : resolved.legacy || (raw !== p.field ? raw : null),
+              renamedComment(resolved.name, p.field, src?.comment),
+            ),
           };
         });
     }
@@ -621,12 +799,17 @@ export function outputFields(node: FlowNode, nodes: FlowNode[], edges: FlowEdge[
         const up = nodes.find((n) => n.id === edge.source);
         return up ? outputFields(up, nodes, edges, depth + 1) : [];
       });
-      return (u.targets || []).map((t) => {
+      return (u.targets || []).map((t, index) => {
         const src = pools.map((pool) => pool.find((field) => field.name === t.name)).find(Boolean);
+        const resolved = resolvePhysicalName(t.name, `${node.id}|union|${index}|${t.name}`, 'union');
         return {
-          name: t.name,
+          name: resolved.name,
           type: t.type || 'VARCHAR',
-          ...(src?.comment ? { comment: src.comment } : {}),
+          comment: defaultComment(
+            t.comment,
+            resolved.legacy,
+            src?.comment || t.name || resolved.name,
+          ),
         };
       });
     }

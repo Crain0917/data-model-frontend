@@ -7,6 +7,7 @@ import type {
   RowsToColumnsConfig,
 } from '../../../types';
 import { findUpstream, isNumericType, outputFields } from '../../../utils/dagUtils';
+import { resolvePhysicalName } from '../../../utils/fieldNaming';
 import { displayDorisType } from '../../../utils/dorisType';
 import {
   DangerLine,
@@ -26,7 +27,7 @@ const AGGREGATES: Array<{ value: PivotAggregate; label: string }> = [
   { value: 'COUNT', label: 'COUNT 非空计数' },
 ];
 
-function normalize(cfg: Partial<RowsToColumnsConfig>): RowsToColumnsConfig {
+function normalize(cfg: Partial<RowsToColumnsConfig>, nodeId: string): RowsToColumnsConfig {
   const aggregate = String(cfg.aggregate || 'SUM').toUpperCase();
   return {
     alias: cfg.alias || 'a',
@@ -36,10 +37,22 @@ function normalize(cfg: Partial<RowsToColumnsConfig>): RowsToColumnsConfig {
     aggregate: (['SUM', 'MAX', 'MIN', 'AVG', 'COUNT'].includes(aggregate)
       ? aggregate
       : 'SUM') as PivotAggregate,
-    pivotValues: (cfg.pivotValues || []).map((p) => ({
-      value: p.value == null ? '' : String(p.value),
-      output: String(p.output || ''),
-    })),
+    pivotValues: (cfg.pivotValues || []).map((p) => {
+      const value = p.value == null ? '' : String(p.value);
+      const rawOutput = String(p.output || '');
+      const rawComment = String(p.comment || '');
+      if (!rawOutput.trim() && !rawComment.trim()) return { value, output: '', comment: '' };
+      const resolved = resolvePhysicalName(
+        rawOutput,
+        `${nodeId}|pivot|${value}|${rawOutput}`,
+        'pivot',
+      );
+      return {
+        value,
+        output: resolved.name,
+        comment: rawComment || resolved.legacy || '',
+      };
+    }),
   };
 }
 
@@ -66,7 +79,7 @@ export default function RowsToColumnsPanel({
   onPreviewSql,
   onPreviewData,
 }: PanelProps) {
-  const cfg = normalize(node.data.config as Partial<RowsToColumnsConfig>);
+  const cfg = normalize(node.data.config as Partial<RowsToColumnsConfig>, node.id);
   const upstream = findUpstream(node.id, nodes, edges);
   const upFields: FieldDef[] = upstream ? outputFields(upstream, nodes, edges) : [];
   const pivots = cfg.pivotValues;
@@ -186,7 +199,7 @@ export default function RowsToColumnsPanel({
             size="small"
             type="text"
             icon={<PlusOutlined />}
-            onClick={() => patch({ pivotValues: [...pivots, { value: '', output: '' }] })}
+            onClick={() => patch({ pivotValues: [...pivots, { value: '', output: '', comment: '' }] })}
           >
             添加取值
           </Button>
@@ -194,7 +207,7 @@ export default function RowsToColumnsPanel({
         <div className="field-table">
           <div className="field-row field-row--head" style={{ gridTemplateColumns: '1fr 1fr 30px' }}>
             <span>透视值</span>
-            <span>输出列名</span>
+            <span>输出名称</span>
             <span />
           </div>
           {pivots.length === 0 ? (
@@ -212,9 +225,23 @@ export default function RowsToColumnsPanel({
               />
               <Input
                 size="small"
-                value={row.output}
-                placeholder="输出列名，例如 q1"
-                onChange={(e) => updatePivot(index, { output: e.target.value })}
+                value={row.comment ?? ''}
+                placeholder="输出名称，例如 第一季度"
+                onChange={(e) => {
+                  const comment = e.target.value;
+                  if (!comment.trim()) {
+                    updatePivot(index, { comment: '' });
+                    return;
+                  }
+                  const output =
+                    row.output ||
+                    resolvePhysicalName(
+                      '',
+                      `${node.id}|pivot|${row.value}|${comment}`,
+                      'pivot',
+                    ).name;
+                  updatePivot(index, { comment, output });
+                }}
               />
               <Button
                 size="small"
@@ -248,8 +275,10 @@ export default function RowsToColumnsPanel({
         <DangerLine>透视字段与值字段不能相同。</DangerLine>
       ) : null}
       {!pivots.length ? <WarningLine>至少需要 1 个透视取值。</WarningLine> : null}
-      {pivots.some((p) => !p.output.trim()) ? <WarningLine>透视取值的输出列名不能为空。</WarningLine> : null}
-      {dupOutputs.length ? <DangerLine>透视输出列重名：{dupOutputs.join('、')}</DangerLine> : null}
+      {pivots.some((p) => p.value.trim() && !p.output.trim()) ? (
+        <WarningLine>透视取值需要填写输出名称。</WarningLine>
+      ) : null}
+      {dupOutputs.length ? <DangerLine>透视输出名称重名：{dupOutputs.join('、')}</DangerLine> : null}
       {pivots.some(
         (p) => p.output.trim() && groupSet.has(p.output.trim().toLowerCase()),
       ) ? (

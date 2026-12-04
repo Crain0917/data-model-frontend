@@ -7,6 +7,7 @@ import {
 } from '@ant-design/icons';
 import type { FieldDef, UnionConfig } from '../../../types';
 import { outputFields } from '../../../utils/dagUtils';
+import { newPhysicalName, resolvePhysicalName } from '../../../utils/fieldNaming';
 import { displayDorisType, typeTooltip } from '../../../utils/dorisType';
 import { fieldLabel } from '../../../utils/fieldLabel';
 import { DangerLine, NodeCommon, SectionTitle, WarningLine, fieldOptions, type PanelProps } from './common';
@@ -40,13 +41,28 @@ export default function UnionPanel({
     alias: String.fromCharCode(97 + i),
     fields: outputFields(n, nodes, edges),
   }));
-  const targets = cfg.targets || [];
+  const rawTargets = cfg.targets || [];
+
+  const targets = rawTargets.map((target, index) => {
+    const rawName = String(target.name || '').trim();
+    if (!rawName) return { ...target, name: '', comment: target.comment || '' };
+    const resolved = resolvePhysicalName(
+      rawName,
+      `${node.id}|union|${index}|${rawName}`,
+      'union',
+    );
+    return {
+      ...target,
+      name: resolved.name,
+      comment: target.comment || resolved.legacy || '',
+    };
+  });
 
   const streamKey = streams.map((s) => `${s.node.id}:${s.fields.length}`).join('|');
   useEffect(() => {
     if (!streams.length) return;
-    if (targets.length) {
-      const missing = streams.some((s) => !Object.prototype.hasOwnProperty.call(targets[0]?.sources || {}, s.node.id));
+    if (rawTargets.length) {
+      const missing = streams.some((s) => !Object.prototype.hasOwnProperty.call(rawTargets[0]?.sources || {}, s.node.id));
       if (!missing) return;
     }
     const first = streams[0].fields;
@@ -55,7 +71,7 @@ export default function UnionPanel({
       streams.forEach((s) => {
         sources[s.node.id] = s.fields.some((x) => x.name === f.name) ? f.name : null;
       });
-      return { name: f.name, type: f.type, sources };
+      return { name: f.name, type: f.type, sources, comment: '' };
     });
     (onConfigSilent || onConfig)({ ...cfg, targets: next });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -81,7 +97,9 @@ export default function UnionPanel({
         })
         .filter((x): x is string => Boolean(x));
       const distinct = Array.from(new Set(mapped.map((x) => x.replace(/\(.*\)/, '').toUpperCase())));
-      return distinct.length > 1 ? { name: t.name, types: mapped, wide: widerType(mapped) } : null;
+      return distinct.length > 1
+        ? { name: t.comment || t.name, types: mapped, wide: widerType(mapped) }
+        : null;
     })
     .filter((x): x is { name: string; types: string[]; wide: string } => Boolean(x));
 
@@ -167,7 +185,7 @@ export default function UnionPanel({
                   {fieldLabel(
                     streams
                       .map((stream) => stream.fields.find((field) => field.name === t.name))
-                      .find(Boolean) || { name: t.name },
+                      .find(Boolean) || { name: t.name, comment: t.comment },
                   )}
                 </span>
                 <span className="f-type" title={typeTooltip(t.type, displayDorisType(t.type))}>
@@ -193,7 +211,7 @@ export default function UnionPanel({
                         streams.forEach((s) => {
                           sources[s.node.id] = s.fields.some((x) => x.name === f.name) ? f.name : null;
                         });
-                        return { name: f.name, type: f.type, sources };
+                        return { name: f.name, type: f.type, sources, comment: '' };
                       }),
                     });
                   }}
@@ -204,7 +222,7 @@ export default function UnionPanel({
                   className="mini-tag"
                   style={{ cursor: 'pointer' }}
                   onClick={() =>
-                    patch({ targets: [...targets, { name: '', type: 'VARCHAR', sources: {} }] })
+                    patch({ targets: [...targets, { name: '', type: 'VARCHAR', sources: {}, comment: '' }] })
                   }
                 >
                   + 加列
@@ -229,11 +247,19 @@ export default function UnionPanel({
               <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6 }}>
                 <Input
                   size="small"
-                  value={target.name}
-                  placeholder="目标字段名"
+                  value={target.comment ?? ''}
+                  placeholder="输出名称"
                   onChange={(e) =>
                     patch({
-                      targets: targets.map((t, i) => (i === index ? { ...t, name: e.target.value } : t)),
+                      targets: targets.map((t, i) =>
+                        i === index
+                          ? {
+                              ...t,
+                              comment: e.target.value,
+                              ...(t.name ? {} : { name: newPhysicalName('union') }),
+                            }
+                          : t,
+                      ),
                     })
                   }
                 />
@@ -277,7 +303,7 @@ export default function UnionPanel({
             type="dashed"
             block
             icon={<PlusOutlined />}
-            onClick={() => patch({ targets: [...targets, { name: '', type: 'VARCHAR', sources: {} }] })}
+            onClick={() => patch({ targets: [...targets, { name: '', type: 'VARCHAR', sources: {}, comment: '' }] })}
           >
             添加输出列
           </Button>

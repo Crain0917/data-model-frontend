@@ -126,7 +126,15 @@ export interface SourceConfig {
 export interface FilterConfig {
   alias: string;
   keepAll: boolean;
-  select: Array<{ field: string; alias: string; keep: boolean; sort: '' | 'ASC' | 'DESC'; type?: string }>;
+  select: Array<{
+    field: string;
+    alias: string;
+    keep: boolean;
+    sort: '' | 'ASC' | 'DESC';
+    type?: string;
+    /** 展示名；物理列仍使用 alias。 */
+    comment?: string;
+  }>;
   conditions: ConditionRow[];
   distinct: boolean;
   limit?: number | null;
@@ -158,8 +166,10 @@ export interface ConvertField {
   format?: string | null;
   trim?: ConvertTrim;
   emptyToNull?: boolean;
-  /** 空 = 沿用原字段名 */
+  /** 空 = 沿用原字段名（物理列名） */
   output?: string;
+  /** 展示名；物理列仍使用 output。 */
+  comment?: string;
   /** true = 不输出该列，忽略其余设置 */
   remove?: boolean;
 }
@@ -241,7 +251,10 @@ export type FormulaReturnType = 'DOUBLE' | 'DECIMAL' | 'STRING' | 'BIGINT' | 'IN
 
 /** 契约字段名冻结，见后端 SqlBuilderFactory.parseCalculations。 */
 export interface CalculatorRow {
+  /** 物理列名（系统生成，界面不暴露）。 */
   output: string;
+  /** 界面展示名。 */
+  comment?: string;
   operation: CalcOperation;
   fieldA: string;
   fieldB: string;
@@ -263,7 +276,10 @@ export interface CalculatorConfig {
 
 /** 契约字段名冻结，见后端 SqlBuilderFactory.parseFormulas。 */
 export interface FormulaRow {
+  /** 物理列名（系统生成，界面不暴露）。 */
   output: string;
+  /** 界面展示名。 */
+  comment?: string;
   expression: string;
   returnType: FormulaReturnType;
   length?: number | null;
@@ -277,14 +293,21 @@ export interface FormulaConfig {
 
 export type NullStrategy = 'VALUE' | 'MAX' | 'MIN' | 'AVG' | 'MEDIAN' | 'MODE';
 
-/** 契约字段名冻结，见 需求-2026-11-24 §A3：只替换 NULL。 */
+/** 缺失值匹配口径：NULL / 空字符串 / 两者。旧配置缺省按 NULL。 */
+export type NullMatchMode = 'NULL' | 'EMPTY' | 'BOTH';
+
+/** 契约字段名冻结，见 需求-2026-11-24 §A3；match 由 2026-12-03 追加。 */
 export interface ReplaceNullRule {
   field: string;
+  /** 匹配口径，缺省 NULL。非 NULL 时策略只允许 VALUE。 */
+  match?: NullMatchMode;
   strategy: NullStrategy;
   /** strategy=VALUE 时的替换值，字符串形式提交 */
   value: string;
-  /** 空或等于 field = 原地替换 */
+  /** 空或等于 field = 原地替换（物理列名）。 */
   output: string;
+  /** 展示名；原地替换默认沿用上游 comment。 */
+  comment?: string;
 }
 
 export interface ReplaceNullConfig {
@@ -312,19 +335,25 @@ export type GroupRankFunction = 'ROW_NUMBER' | 'RANK' | 'DENSE_RANK';
 export interface SortRowsConfig {
   alias: string;
   sequenceEnabled: boolean;
+  /** 顺序列物理名（系统生成）。 */
   sequenceOutput: string;
+  sequenceComment?: string;
   simpleEnabled: boolean;
   keys: SortKey[];
   groupEnabled: boolean;
   partitionBy: string[];
   groupOrderBy: GroupOrderKey[];
   groupFunction: GroupRankFunction;
+  /** 组内名次列物理名（系统生成）。 */
   groupOutput: string;
+  groupComment?: string;
 }
 
 export interface SplitFieldPart {
   index: number;
+  /** 物理列名（系统生成）。 */
   output: string;
+  comment?: string;
 }
 
 /** 契约字段名冻结，见 需求-2026-11-23-新增算子 §3a。 */
@@ -343,11 +372,17 @@ export interface SplitFieldsToRowsConfig {
   alias: string;
   field: string;
   delimiter: string;
+  /** 拆分值物理列名；空/等于 field = 原地炸裂。 */
   output: string;
+  comment?: string;
+  /** 追加为新列；false = 原地炸裂。output 为空时由后端生成物理列名。 */
+  appendAsNewColumn: boolean;
   keepOriginal: boolean;
   trim: boolean;
   dropEmpty: boolean;
+  /** 序号列物理名。 */
   positionOutput: string;
+  positionComment?: string;
 }
 
 export interface ValueMapping {
@@ -360,8 +395,9 @@ export type ValueUnmatched = 'KEEP' | 'VALUE' | 'NULL';
 /** 契约字段名冻结，见 需求-2026-11-24 §B。 */
 export interface ValueMapperRule {
   field: string;
-  /** 空或等于 field = 原地替换 */
+  /** 空或等于 field = 原地替换（物理列名）。 */
   output: string;
+  comment?: string;
   mappings: ValueMapping[];
   unmatched: ValueUnmatched;
   /** unmatched=VALUE 时的字面量 */
@@ -400,6 +436,7 @@ export interface ColumnsToRowsValueField {
   field: string;
   /** 名称列取值，缺省用字段名 */
   label: string;
+  comment?: string;
 }
 
 /** 契约字段名冻结，见 需求-2026-11-24 §D。 */
@@ -407,8 +444,12 @@ export interface ColumnsToRowsConfig {
   alias: string;
   keepFields: string[];
   valueFields: ColumnsToRowsValueField[];
+  /** 名称列物理名（系统生成）。 */
   nameOutput: string;
+  nameComment?: string;
+  /** 值列物理名（系统生成）。 */
   valueOutput: string;
+  valueComment?: string;
   valueType: ColumnsToRowsValueType;
   skipNull: boolean;
 }
@@ -417,7 +458,9 @@ export type PivotAggregate = 'SUM' | 'MAX' | 'MIN' | 'AVG' | 'COUNT';
 
 export interface PivotValue {
   value: string;
+  /** 物理列名（系统生成）。 */
   output: string;
+  comment?: string;
 }
 
 /** 契约字段名冻结，见 需求-2026-11-24 §E。 */
@@ -430,15 +473,26 @@ export interface RowsToColumnsConfig {
   pivotValues: PivotValue[];
 }
 
-/** 契约字段名冻结，见 需求-2026-11-25 三、替换字符串。 */
-export interface ReplaceInStringConfig {
-  alias: string;
-  field: string;
-  /** 留空或与 field 相同 = 原地替换 */
-  output: string;
+/** 一条替换规则：按顺序依次作用于同一列。 */
+export interface ReplaceInStringRule {
   search: string;
   replacement: string;
   useRegex: boolean;
+}
+
+/** 契约字段名冻结，见 需求-2026-11-25 三、替换字符串；rules 为多规则契约。 */
+export interface ReplaceInStringConfig {
+  alias: string;
+  field: string;
+  /** 留空或与 field 相同 = 原地替换（物理列名）。 */
+  output: string;
+  comment?: string;
+  /** 多条规则按顺序嵌套替换，仍只输出一列。 */
+  rules: ReplaceInStringRule[];
+  /** 旧单条规则（兼容读取，首次编辑时转为 rules）。 */
+  search?: string;
+  replacement?: string;
+  useRegex?: boolean;
 }
 
 /** 输入字段 → Prompt 变量名映射，见 需求-2026-11-26 §5.4。 */
@@ -453,7 +507,9 @@ export interface LlmConfig {
   inputFields: string[];
   /** 旧配置可缺省：此时变量名默认取字段名。 */
   inputVariables: LlmInputVariable[];
+  /** 新增列物理名（系统生成）。 */
   outputField: string;
+  outputComment?: string;
   enumValues: string[];
   batchRows: number;
   endpoint: string;
@@ -467,8 +523,14 @@ export interface LlmConfig {
 export interface GroupByConfig {
   alias: string;
   globalAgg: boolean;
-  groups: Array<{ field: string; alias: string; type?: string }>;
-  aggregates: Array<{ field: string; func: string; alias: string; type?: string }>;
+  groups: Array<{ field: string; alias: string; type?: string; comment?: string }>;
+  aggregates: Array<{
+    field: string;
+    func: string;
+    alias: string;
+    type?: string;
+    comment?: string;
+  }>;
   having: ConditionRow[];
   limit?: number | null;
   offset?: number | null;
@@ -480,14 +542,26 @@ export interface JoinConfig {
   joinType: 'INNER' | 'LEFT' | 'RIGHT' | 'FULL';
   keys: Array<{ left: string; right: string }>;
   extraOn: string;
-  projection: Array<{ side: 'a' | 'b'; field: string; alias: string; keep: boolean; type?: string }>;
+  projection: Array<{
+    side: 'a' | 'b';
+    field: string;
+    alias: string;
+    keep: boolean;
+    type?: string;
+    comment?: string;
+  }>;
   autoPrefix: boolean;
 }
 
 export interface UnionConfig {
   unionAll: boolean;
   alignBy: 'NAME' | 'POSITION';
-  targets: Array<{ name: string; type?: string; sources: Record<string, string | null> }>;
+  targets: Array<{
+    name: string;
+    type?: string;
+    sources: Record<string, string | null>;
+    comment?: string;
+  }>;
 }
 
 export type SinkTargetType = 'DORIS' | 'MYSQL' | 'DM8' | 'ORACLE';
@@ -496,8 +570,11 @@ export type SinkTableModel = 'UNIQUE' | 'DUPLICATE';
 
 export interface SinkFieldMapping {
   source: string;
+  /** 目标物理列名。 */
   target: string;
   type?: string;
+  /** 展示名 / Doris 列 COMMENT。 */
+  comment?: string;
 }
 
 /** 契约 §17 / dag_json §5：字段名冻结，不要改。 */

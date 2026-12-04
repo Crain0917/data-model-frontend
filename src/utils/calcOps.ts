@@ -523,7 +523,7 @@ function empty(value: string | null | undefined): boolean {
 /** 行内校验：返回第一条错误；完整时返回 null。 */
 export function calcRowIssue(row: CalculatorRow): string | null {
   const op = calcOp(row.operation);
-  if (!String(row.output || '').trim()) return '请填写输出字段名';
+  // 输出名称可留空：后端会生成稳定物理列名，不能把内部物理名当成用户填写值来校验。
   if (empty(row.fieldA)) return '请选择字段 A';
   if (op.arity >= 2) {
     const mode = op.bLiteralOnly ? 'LITERAL' : argBMode(row);

@@ -71,6 +71,58 @@ function persistNodes(nodes: FlowNode[]): FlowNode[] {
   }) as FlowNode[];
 }
 
+/** 把面板静默归一化（silentDrafts）后的配置并入节点，供保存与 toDagJson 使用；用户未保存的脏草稿不并入。 */
+function withSilentDrafts(
+  nodes: FlowNode[],
+  drafts: Record<string, NodeDraft>,
+  silentDrafts: Record<string, true>,
+): FlowNode[] {
+  return nodes.map((node) => {
+    if (!silentDrafts[node.id]) return node;
+    const draft = drafts[node.id];
+    if (!draft) return node;
+    return {
+      ...node,
+      data: { ...node.data, config: draft.config, label: draft.label, color: draft.color },
+    };
+  });
+}
+
+const RUN_STATUS_KEY_PREFIX = 'df.editor.nodeStatus.';
+const TERMINAL_STATUS = new Set<NonNullable<FlowNode['data']['runStatus']>>([
+  'SUCCESS',
+  'FAILED',
+  'SKIPPED',
+]);
+
+/** 按 flowId 缓存节点终态；RUNNING 不落盘，避免重启后显示卡在运行中。 */
+function readRunStatusCache(flowId: string): Record<string, NonNullable<FlowNode['data']['runStatus']>> {
+  try {
+    const raw = localStorage.getItem(`${RUN_STATUS_KEY_PREFIX}${flowId}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const result: Record<string, NonNullable<FlowNode['data']['runStatus']>> = {};
+    Object.entries(parsed || {}).forEach(([id, status]) => {
+      const value = String(status || '').toUpperCase() as NonNullable<FlowNode['data']['runStatus']>;
+      if (TERMINAL_STATUS.has(value)) result[id] = value;
+    });
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function writeRunStatusCache(
+  flowId: string,
+  cache: Record<string, NonNullable<FlowNode['data']['runStatus']>>,
+) {
+  try {
+    localStorage.setItem(`${RUN_STATUS_KEY_PREFIX}${flowId}`, JSON.stringify(cache));
+  } catch {
+    // 本地存储不可用时忽略，服务端 /runs 仍可恢复
+  }
+}
+
 export interface DraftPrompt {
   /** 选择的目标节点；null = 关闭抽屉。 */
   nextId: string | null;
@@ -96,6 +148,8 @@ interface FlowState {
   drafts: Record<string, NodeDraft>;
   /** 首次归一化形成的比较基线；草稿与基线全等即视为未修改。 */
   baselines: Record<string, NodeBaseline>;
+  /** 仅由面板静默归一化产生、未被用户编辑的草稿；关闭面板时不能丢弃。 */
+  silentDrafts: Record<string, true>;
   pendingDraft: DraftPrompt | null;
   /** 顶部导航离开编辑器时待确认的目标路径。 */
   pendingLeavePath: string | null;
@@ -148,6 +202,7 @@ export const useFlowStore = create<FlowState>((set, get) => ({
   viewport: { x: 0, y: 0, zoom: 1 },
   drafts: {},
   baselines: {},
+  silentDrafts: {},
   pendingDraft: null,
   pendingLeavePath: null,
 
@@ -160,17 +215,23 @@ export const useFlowStore = create<FlowState>((set, get) => ({
       changeSeq: 0,
       drafts: {},
       baselines: {},
+      silentDrafts: {},
       pendingDraft: null,
       pendingLeavePath: null,
     });
     try {
       const flow = await getFlow(id);
+      const cachedStatus = readRunStatusCache(flow.id);
       set({
         flow,
         nodes: (flow.nodes || []).map((n) => ({
           ...n,
           selected: false,
-          data: { ...n.data, label: displayLabel(n.data.kind, n.data.label), runStatus: null },
+          data: {
+            ...n.data,
+            label: displayLabel(n.data.kind, n.data.label),
+            runStatus: cachedStatus[n.id] || null,
+          },
         })),
         edges: flow.edges || [],
         viewport: flow.viewport || { x: 0, y: 0, zoom: 1 },
@@ -226,7 +287,7 @@ export const useFlowStore = create<FlowState>((set, get) => ({
       target: conn.target,
       sourceHandle: conn.sourceHandle || 'out',
       targetHandle: conn.targetHandle || 'in-0',
-      type: 'smoothstep',
+      type: 'smart',
     };
     set({
       edges: [...prev.edges, edge],
@@ -250,9 +311,11 @@ export const useFlowStore = create<FlowState>((set, get) => ({
     const idSet = new Set(ids);
     const drafts = { ...prev.drafts };
     const baselines = { ...prev.baselines };
+    const silentDrafts = { ...prev.silentDrafts };
     ids.forEach((id) => {
       delete drafts[id];
       delete baselines[id];
+      delete silentDrafts[id];
     });
     set({
       nodes: prev.nodes.filter((n) => !idSet.has(n.id)),
@@ -262,6 +325,7 @@ export const useFlowStore = create<FlowState>((set, get) => ({
       saveStatus: 'dirty',
       drafts,
       baselines,
+      silentDrafts,
     });
   },
 
@@ -276,9 +340,12 @@ export const useFlowStore = create<FlowState>((set, get) => ({
     // 和基线一致时视为回到原值：删掉草稿，脏标记随之消失。
     if (deepEqual(next, baseline)) delete drafts[id];
     else drafts[id] = next;
+    const silentDrafts = { ...prev.silentDrafts };
+    delete silentDrafts[id];
     set({
       drafts,
       baselines: prev.baselines[id] ? prev.baselines : { ...prev.baselines, [id]: baseline },
+      silentDrafts,
     });
   },
 
@@ -286,16 +353,20 @@ export const useFlowStore = create<FlowState>((set, get) => ({
     const prev = get();
     const node = prev.nodes.find((n) => n.id === id);
     if (!node) return;
-    if (!prev.baselines[id]) {
-      // 首次归一化只建立基线：归一化结果作为基线，不产生脏标记。
-      const baseline: NodeDraft = { config, label: node.data.label, color: node.data.color };
-      set({
-        drafts: { ...prev.drafts, [id]: baseline },
-        baselines: { ...prev.baselines, [id]: baseline },
-      });
+    const baseline = prev.baselines[id] || savedDraftOf(node);
+    const current = prev.drafts[id] || baseline;
+    const next: NodeDraft = { ...current, config };
+    // 用户已有真实修改时，静默归一化只合并进草稿，基线保持不变。
+    if (draftDirty(node, current, prev.baselines[id])) {
+      set({ drafts: { ...prev.drafts, [id]: next } });
       return;
     }
-    get().updateNodeConfig(id, config);
+    // 无真实修改：归一化同时作为新的基线，不产生脏标记，草稿保留在内存中。
+    set({
+      drafts: { ...prev.drafts, [id]: next },
+      baselines: { ...prev.baselines, [id]: { ...next } },
+      silentDrafts: { ...prev.silentDrafts, [id]: true },
+    });
   },
 
   updateNodeData: (id, patch) => {
@@ -312,18 +383,23 @@ export const useFlowStore = create<FlowState>((set, get) => ({
     const drafts = { ...prev.drafts };
     if (deepEqual(next, baseline)) delete drafts[id];
     else drafts[id] = next;
+    const silentDrafts = { ...prev.silentDrafts };
+    delete silentDrafts[id];
     set({
       drafts,
       baselines: prev.baselines[id] ? prev.baselines : { ...prev.baselines, [id]: baseline },
+      silentDrafts,
     });
   },
 
   discardDraft: (id) => {
     const prev = get();
-    if (!prev.drafts[id]) return;
+    if (!prev.drafts[id] && !prev.silentDrafts[id]) return;
     const drafts = { ...prev.drafts };
+    const silentDrafts = { ...prev.silentDrafts };
     delete drafts[id];
-    set({ drafts });
+    delete silentDrafts[id];
+    set({ drafts, silentDrafts });
   },
 
   saveNodeDraft: async (id) => {
@@ -332,7 +408,7 @@ export const useFlowStore = create<FlowState>((set, get) => ({
     const node = prev.nodes.find((n) => n.id === id);
     if (!draft || !node) return null;
     if (!draftDirty(node, draft, prev.baselines[id])) {
-      get().discardDraft(id);
+      if (!prev.silentDrafts[id]) get().discardDraft(id);
       return null;
     }
     const flow = prev.flow;
@@ -340,20 +416,25 @@ export const useFlowStore = create<FlowState>((set, get) => ({
     const prevNodes = prev.nodes;
     const prevDrafts = prev.drafts;
     const prevBaselines = prev.baselines;
+    const prevSilent = prev.silentDrafts;
     const mergedNodes = prevNodes.map((n) =>
       n.id === id
         ? { ...n, data: { ...n.data, config: draft.config, label: draft.label, color: draft.color } }
         : n,
     );
     const drafts = { ...prevDrafts };
+    const silentDrafts = { ...prevSilent };
     delete drafts[id];
-    set({ nodes: mergedNodes, drafts, saveStatus: 'saving', saveError: null });
+    delete silentDrafts[id];
+    // 其余节点的静默归一化结果一并落盘，避免保存单个节点时丢失自动投影等配置。
+    const persistSource = withSilentDrafts(mergedNodes, drafts, silentDrafts);
+    set({ nodes: mergedNodes, drafts, silentDrafts, saveStatus: 'saving', saveError: null });
     try {
       await saveDag(flow.id, {
-        nodes: persistNodes(mergedNodes),
+        nodes: persistNodes(persistSource),
         edges: prev.edges,
         viewport: prev.viewport,
-        dagJson: toDagJson(mergedNodes, prev.edges),
+        dagJson: toDagJson(persistSource, prev.edges),
       });
       set({
         saveStatus: 'saved',
@@ -368,6 +449,7 @@ export const useFlowStore = create<FlowState>((set, get) => ({
         nodes: prevNodes,
         drafts: prevDrafts,
         baselines: prevBaselines,
+        silentDrafts: prevSilent,
         saveStatus: prev.saveStatus,
         saveError: null,
       });
@@ -391,7 +473,8 @@ export const useFlowStore = create<FlowState>((set, get) => ({
       set({ pendingDraft: { nextId, mode: 'select' } });
       return;
     }
-    if (current && prev.drafts[current]) get().discardDraft(current);
+    // 静默归一化草稿不是用户修改，关闭面板时保留，重开才能继续展示归一化结果。
+    if (current && prev.drafts[current] && !prev.silentDrafts[current]) get().discardDraft(current);
     get().setSelected(nextId);
   },
 
@@ -476,7 +559,7 @@ export const useFlowStore = create<FlowState>((set, get) => ({
       return { go: false };
     }
     if (action === 'discard') {
-      set({ drafts: {}, baselines: {}, pendingLeavePath: null });
+      set({ drafts: {}, baselines: {}, silentDrafts: {}, pendingLeavePath: null });
       return { go: true };
     }
     const ids = dirtyDraftIds(prev.nodes, prev.drafts, prev.baselines);
@@ -493,6 +576,19 @@ export const useFlowStore = create<FlowState>((set, get) => ({
     set({
       nodes: prev.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, runStatus: status } } : n)),
     });
+    const flowId = prev.flow?.id;
+    if (!flowId) return;
+    const cache = readRunStatusCache(flowId);
+    if (status && TERMINAL_STATUS.has(status)) {
+      if (cache[id] !== status) {
+        cache[id] = status;
+        writeRunStatusCache(flowId, cache);
+      }
+    } else if (cache[id]) {
+      // RUNNING / 清空：移除旧终态，避免新一次执行仍显示上一次结果。
+      delete cache[id];
+      writeRunStatusCache(flowId, cache);
+    }
   },
 
   setSelected: (id) => {
@@ -524,20 +620,19 @@ export const useFlowStore = create<FlowState>((set, get) => ({
   },
 
   save: async (force = false) => {
-    const { flow, nodes, edges, viewport, changeSeq, saveStatus } = get();
+    const { flow, nodes, edges, viewport, changeSeq, saveStatus, drafts, silentDrafts } = get();
     if (!flow) return;
     if (!force && saveStatus === 'saving') return;
     if (!force && changeSeq === 0) return;
     set({ saveStatus: 'saving' });
+    // 静默归一化（如 Join 自动投影）并入落盘配置；用户未保存的脏草稿不并入。
+    const persistSource = withSilentDrafts(nodes, drafts, silentDrafts);
     try {
       await saveDag(flow.id, {
-        nodes: nodes.map(({ selected, data, ...rest }) => {
-          const { runStatus, ...persistedData } = data;
-          return { ...rest, selected: false, data: persistedData };
-        }) as FlowNode[],
+        nodes: persistNodes(persistSource),
         edges,
         viewport,
-        dagJson: toDagJson(nodes, edges),
+        dagJson: toDagJson(persistSource, edges),
       });
       set({
         saveStatus: 'saved',
