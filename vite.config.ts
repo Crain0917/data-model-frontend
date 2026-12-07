@@ -4,6 +4,8 @@ import react from '@vitejs/plugin-react';
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', '');
   return {
+    // K8s 部署在 /data-model 子路径下，构建产物资源引用需带此前缀
+    base: '/data-model/',
     plugins: [react()],
     server: {
       port: 5173,

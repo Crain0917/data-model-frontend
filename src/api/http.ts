@@ -20,7 +20,8 @@ export class ApiError extends Error {
 }
 
 export const http = axios.create({
-  baseURL: '/api',
+  // 本地开发为 /api，部署在 /data-model 子路径时为 /data-model/api（经 ingress → nginx 代理到后端 /api）
+  baseURL: `${import.meta.env.BASE_URL.replace(/\/$/, '')}/api`,
   timeout: 20000,
   headers: { 'Content-Type': 'application/json' },
 });
