@@ -11,9 +11,10 @@ export default defineConfig(({ mode }) => {
       port: 5173,
       host: '0.0.0.0',
       proxy: {
-        '/api': {
+        '/data-model/api': {
           target: env.VITE_API_TARGET || 'http://127.0.0.1:8080',
           changeOrigin: true,
+          rewrite: (path) => path.replace(/^\/data-model/, ''),
         },
       },
     },

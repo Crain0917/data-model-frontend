@@ -476,6 +476,10 @@ a {
   color: #c2410c;
   background: #ffefe6;
 }
+.type-tag--ORACLE {
+  color: #b91c1c;
+  background: #fee2e2;
+}
 html[data-theme='dark'] .type-tag--MYSQL {
   color: #93b4ff;
   background: rgba(59, 130, 246, 0.16);
@@ -487,6 +491,10 @@ html[data-theme='dark'] .type-tag--DORIS {
 html[data-theme='dark'] .type-tag--DM8 {
   color: #fdba74;
   background: rgba(249, 115, 22, 0.16);
+}
+html[data-theme='dark'] .type-tag--ORACLE {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.16);
 }
 
 .host-cell {

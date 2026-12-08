@@ -86,7 +86,10 @@ export default function DataSourceDrawer({ open, record, onClose, onSaved }: Pro
   const [dirty, setDirty] = useState(false);
   const typeRef = useRef<DataSourceType>('DORIS');
   const formType = Form.useWatch('type', form) as DataSourceType | undefined;
-  const showHttpPort = (formType ?? record?.type ?? 'DORIS') === 'DORIS';
+  const activeType = formType ?? record?.type ?? 'DORIS';
+  const showHttpPort = activeType === 'DORIS';
+  const isOracle = activeType === 'ORACLE';
+  const dbFieldLabel = activeType === 'ORACLE' ? '服务名' : activeType === 'DM8' ? '模式（schema）' : '默认库';
   const isEdit = Boolean(record?.id);
 
   useEffect(() => {
@@ -296,7 +299,7 @@ export default function DataSourceDrawer({ open, record, onClose, onSaved }: Pro
               { type: 'number', min: 1, max: 65535, message: '端口需为 1–65535 之间的整数' },
             ]}
           >
-            <InputNumber style={{ width: '100%' }} placeholder="9030" />
+            <InputNumber style={{ width: '100%' }} placeholder={String(DEFAULT_PORTS[activeType] ?? 9030)} />
           </Form.Item>
         </div>
 
@@ -318,14 +321,14 @@ export default function DataSourceDrawer({ open, record, onClose, onSaved }: Pro
 
         <Form.Item
           name="dbName"
-          label="默认库"
+          label={dbFieldLabel}
           rules={[
-            { required: true, message: '请输入默认库' },
-            { pattern: /^\S+$/, message: '库名不能包含空格' },
-            { max: 64, message: '默认库不能超过 64 个字符' },
+            { required: true, message: `请输入${dbFieldLabel}` },
+            { pattern: /^\S+$/, message: `${dbFieldLabel}不能包含空格` },
+            { max: 64, message: `${dbFieldLabel}不能超过 64 个字符` },
           ]}
         >
-          <Input placeholder="data_model" />
+          <Input placeholder={isOracle ? 'ORCLPDB1' : 'data_model'} />
         </Form.Item>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
@@ -357,7 +360,12 @@ export default function DataSourceDrawer({ open, record, onClose, onSaved }: Pro
         <Form.Item
           name="extraParams"
           label="额外参数"
-          tooltip="JSON，可选，例如开启 rewriteBatchedStatements"
+          tooltip={
+            isOracle
+              ? 'JSON，可选。Oracle 可用 {"schema":"SCHEMA名"} 指定默认模式；不填默认使用登录用户名大写'
+              : 'JSON，可选，例如开启 rewriteBatchedStatements'
+          }
+          extra={isOracle ? 'Oracle 可填 {"schema":"SCHEMA名"}；不填默认使用登录用户名大写。' : undefined}
           rules={[
             {
               validator: (_, value: string) => {
@@ -373,7 +381,7 @@ export default function DataSourceDrawer({ open, record, onClose, onSaved }: Pro
             },
           ]}
         >
-          <Input.TextArea rows={3} placeholder='{"connectTimeout":"10s"}' />
+          <Input.TextArea rows={3} placeholder={isOracle ? '{"schema":"SCHEMA名"}' : '{"connectTimeout":"10s"}'} />
         </Form.Item>
 
         <Form.Item name="remark" label="备注" rules={[{ max: 200, message: '备注不能超过 200 个字符' }]}>

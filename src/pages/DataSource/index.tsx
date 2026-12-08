@@ -33,6 +33,7 @@ const TYPE_LABEL: Record<string, string> = {
   MYSQL: 'MySQL',
   DORIS: 'Doris',
   DM8: '达梦 DM8',
+  ORACLE: 'Oracle',
 };
 
 export default function DataSourcePage() {
@@ -296,6 +297,7 @@ export default function DataSourcePage() {
               { value: 'MYSQL', label: 'MySQL' },
               { value: 'DORIS', label: 'Doris' },
               { value: 'DM8', label: '达梦 DM8' },
+              { value: 'ORACLE', label: 'Oracle' },
             ]}
           />
           <div className="toolbar-spacer" />
