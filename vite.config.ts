@@ -16,6 +16,11 @@ export default defineConfig(({ mode }) => {
           changeOrigin: true,
           rewrite: (path) => path.replace(/^\/data-model/, ''),
         },
+        // 本地 `npm run dev -- --base /` 时 BASE_URL 为 /，接口直连 /api
+        '/api': {
+          target: env.VITE_API_TARGET || 'http://127.0.0.1:8080',
+          changeOrigin: true,
+        },
       },
     },
     build: {

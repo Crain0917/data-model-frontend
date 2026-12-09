@@ -44,6 +44,11 @@ function cellText(value: unknown) {
   return String(value);
 }
 
+function formatTotal(total?: number | null) {
+  if (typeof total !== 'number' || !Number.isFinite(total)) return '—';
+  return total.toLocaleString('zh-CN');
+}
+
 export default function PreviewModal({
   open,
   onClose,
@@ -218,6 +223,9 @@ export default function PreviewModal({
               color: 'var(--text-secondary)',
             }}
           >
+            <Tag color="geekblue" style={{ margin: 0 }}>
+              数据总数 {formatTotal(data?.total)}
+            </Tag>
             {sourceMeta ? (
               <Tag color={sourceMeta.color} icon={sourceMeta.icon} style={{ margin: 0 }}>
                 {sourceMeta.text}

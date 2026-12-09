@@ -720,6 +720,8 @@ export interface NodeDataPreview {
   columns: ColumnInfo[];
   rows: unknown[][];
   truncated: boolean;
+  /** 结果总行数（不受 limit 截断影响）；统计失败时为 null。 */
+  total?: number | null;
   source: 'SOURCE_DB' | 'DORIS' | 'MOCK' | 'LLM' | string;
   sql?: string;
   displaySql?: string;

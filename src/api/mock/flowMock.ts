@@ -583,6 +583,7 @@ export const flowMock = {
       columns: sampleColumns,
       rows: Array.from({ length: rowCount }, () => sampleColumns.map(() => '示例值')),
       truncated: false,
+      total: rowCount,
       source: 'MOCK',
       sql: '',
       displaySql: '-- Mock 模式未连接后端，展示占位数据',

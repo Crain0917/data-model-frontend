@@ -218,7 +218,7 @@ export default function SinkPanel(props: PanelProps) {
             source: f.name,
             target: f.name,
             type: f.type,
-            comment: '',
+            comment: f.comment || f.name,
           })),
       });
     }
@@ -233,7 +233,7 @@ export default function SinkPanel(props: PanelProps) {
           source: f.name,
           target: f.name,
           type: f.type,
-          comment: '',
+          comment: f.comment || f.name,
         }));
       const nextTargets = new Set(fieldMapping.map((m) => m.target));
       const nextKeys = (cfg.keyColumns || []).filter((k) => nextTargets.has(k));
@@ -253,7 +253,7 @@ export default function SinkPanel(props: PanelProps) {
     if (cfg.fieldMapping.length) {
       modal.confirm({
         title: '按上游字段重新生成映射',
-        content: '将按上游字段重建映射，已修改的目标字段名会被覆盖，确认？',
+        content: '将按上游字段重建映射，已修改的字段注释和输出字段名称会被覆盖，确认？',
         okText: '确认',
         cancelText: '取消',
         onOk: apply,
@@ -263,14 +263,36 @@ export default function SinkPanel(props: PanelProps) {
     }
   };
 
-  const setMapping = (index: number, target: string) => {
-    const next = cfg.fieldMapping.map((m, i) => (i === index ? { ...m, target } : m));
-    patch({ fieldMapping: next });
-  };
-
   const setMappingComment = (index: number, comment: string) => {
     const next = cfg.fieldMapping.map((m, i) => (i === index ? { ...m, comment } : m));
     patch({ fieldMapping: next });
+  };
+
+  // 修改输出字段名称时，同步替换主键中同名的旧列名（不区分大小写），去重并保持顺序
+  const setMappingTarget = (index: number, target: string) => {
+    const oldTarget = cfg.fieldMapping[index]?.target;
+    const next = cfg.fieldMapping.map((m, i) => (i === index ? { ...m, target } : m));
+    const nextTarget = target.trim();
+    if (!oldTarget || !nextTarget) {
+      patch({ fieldMapping: next });
+      return;
+    }
+    const oldLower = oldTarget.toLowerCase();
+    const keys = cfg.keyColumns || [];
+    if (!keys.some((k) => k.toLowerCase() === oldLower)) {
+      patch({ fieldMapping: next });
+      return;
+    }
+    const seen = new Set<string>();
+    const nextKeys = keys
+      .map((k) => (k.toLowerCase() === oldLower ? nextTarget : k))
+      .filter((k) => {
+        const lower = k.toLowerCase();
+        if (seen.has(lower)) return false;
+        seen.add(lower);
+        return true;
+      });
+    patch({ fieldMapping: next, keyColumns: nextKeys });
   };
 
   const errors = useMemo(() => {
@@ -321,13 +343,13 @@ export default function SinkPanel(props: PanelProps) {
       const seen = new Set<string>();
       cfg.fieldMapping.forEach((m, i) => {
         if (!m.target) {
-          out[`mapping_${i}`] = '目标字段不能为空';
+          out[`mapping_${i}`] = '输出字段名称不能为空';
         } else if (!TARGET_COLUMN_RE.test(m.target)) {
-          out[`mapping_${i}`] = '目标字段只能包含字母、数字和下划线';
+          out[`mapping_${i}`] = '输出字段名称只能包含字母、数字和下划线';
         } else if (HIDDEN.has(m.target.toLowerCase())) {
-          out[`mapping_${i}`] = '目标字段不能使用内部列名';
+          out[`mapping_${i}`] = '输出字段名称不能使用内部列名';
         } else if (seen.has(m.target.toLowerCase())) {
-          out[`mapping_${i}`] = `目标字段重复：${m.target}`;
+          out[`mapping_${i}`] = `输出字段名称重复：${m.target}`;
         }
         seen.add(m.target.toLowerCase());
       });
@@ -525,7 +547,7 @@ export default function SinkPanel(props: PanelProps) {
                   allowClear
                   value={cfg.keyColumns ?? []}
                   placeholder={
-                    mappingTargets.length ? '选择一个或多个目标字段作为主键' : '请先在下方完成字段映射'
+                    mappingTargets.length ? '选择一个或多个输出字段作为主键' : '请先在下方完成字段映射'
                   }
                   status={errors.keyColumns ? 'error' : undefined}
                   style={{ width: '100%' }}
@@ -653,37 +675,45 @@ export default function SinkPanel(props: PanelProps) {
               </div>
             ) : null}
             <div className="field-table">
-              <div className="field-row field-row--head" style={{ gridTemplateColumns: '1fr 1fr 76px' }}>
+              <div
+                className="field-row field-row--head"
+                style={{ gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr) 76px' }}
+              >
                 <span>上游字段</span>
-                <span>目标字段 / 输出名称</span>
+                <span>字段注释</span>
+                <span>输出字段名称</span>
                 <span>类型</span>
               </div>
               {cfg.fieldMapping.map((m: SinkFieldMapping, i: number) => {
                 const sourceField = upstreamFields.find((field) => field.name === m.source);
                 return (
                 <div key={`${m.source}-${i}`}>
-                  <div className="field-row" style={{ gridTemplateColumns: '1fr 1fr 76px' }}>
+                  <div
+                    className="field-row"
+                    style={{ gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr) 76px' }}
+                  >
                     <span
                       className="f-name"
                       title={fieldLabel(sourceField || { name: m.source })}
                     >
                       {fieldLabel(sourceField || { name: m.source })}
                     </span>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                      <Input
-                        size="small"
-                        value={m.target}
-                        placeholder="目标字段（物理）"
-                        status={errors[`mapping_${i}`] ? 'error' : undefined}
-                        onChange={(e) => setMapping(i, e.target.value)}
-                      />
-                      <Input
-                        size="small"
-                        value={m.comment ?? ''}
-                        placeholder="输出名称"
-                        onChange={(e) => setMappingComment(i, e.target.value)}
-                      />
-                    </div>
+                    <Input
+                      size="small"
+                      value={m.comment ?? ''}
+                      placeholder={sourceField?.comment || m.target}
+                      title="字段注释，可修改；保存后写入目标列注释。"
+                      style={{ minWidth: 0 }}
+                      onChange={(e) => setMappingComment(i, e.target.value)}
+                    />
+                    <Input
+                      size="small"
+                      value={m.target}
+                      status={errors[`mapping_${i}`] ? 'error' : undefined}
+                      title="输出字段名称，可编辑，作为目标表的物理列名。"
+                      style={{ minWidth: 0 }}
+                      onChange={(e) => setMappingTarget(i, e.target.value)}
+                    />
                     <span className="f-type" title={typeTooltip(m.type, displayDorisType(m.type))}>
                       {displayDorisType(m.type) || '—'}
                     </span>
@@ -706,7 +736,8 @@ export default function SinkPanel(props: PanelProps) {
               </div>
             ) : null}
             <div className="form-hint" style={{ marginTop: 6 }}>
-              默认按上游输出字段同名映射；内部列（__dm_rowid、__dm_sink_seq）不会写入目标。
+              「字段注释」可编辑，保存后写入目标列注释；「输出字段名称」可编辑，作为目标表的物理列名。
+              默认按上游字段同名映射；内部列（__dm_rowid、__dm_sink_seq）不会写入目标。
             </div>
           </>
         )}
