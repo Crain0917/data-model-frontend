@@ -1310,6 +1310,38 @@ html[data-theme='dark'] .sink-node {
   background: var(--info);
   animation: pulse 1.2s infinite;
 }
+.run-badge--clickable {
+  cursor: pointer;
+  pointer-events: auto;
+}
+.run-badge--clickable:hover {
+  filter: brightness(1.12);
+}
+.run-badge--clickable:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
+}
+
+/* 执行成功后节点正下方的数据条数 */
+.node-rows {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  margin-top: 3px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 17px;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 6;
+  box-shadow: 0 1px 4px rgba(15, 18, 32, 0.14);
+}
 
 .helper-lines {
   position: absolute;

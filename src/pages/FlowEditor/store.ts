@@ -8,6 +8,7 @@ import {
 } from '@xyflow/react';
 import type { AnyNodeConfig, FlowDetail, FlowEdge, FlowNode, FlowViewport } from '../../types';
 import { getFlow, saveDag } from '../../api/flow';
+import { descendantsOf } from '../../utils/dagUtils';
 import { displayLabel, toDagJson } from '../../utils/dagJson';
 
 export type SaveStatus = 'saved' | 'dirty' | 'saving' | 'error';
@@ -66,7 +67,7 @@ export function dirtyDraftIds(
 
 function persistNodes(nodes: FlowNode[]): FlowNode[] {
   return nodes.map(({ selected, data, ...rest }) => {
-    const { runStatus, ...persistedData } = data;
+    const { runStatus, runRows, ...persistedData } = data;
     return { ...rest, selected: false, data: persistedData };
   }) as FlowNode[];
 }
@@ -95,16 +96,36 @@ const TERMINAL_STATUS = new Set<NonNullable<FlowNode['data']['runStatus']>>([
   'SKIPPED',
 ]);
 
-/** 按 flowId 缓存节点终态；RUNNING 不落盘，避免重启后显示卡在运行中。 */
-function readRunStatusCache(flowId: string): Record<string, NonNullable<FlowNode['data']['runStatus']>> {
+interface CachedRunState {
+  status: NonNullable<FlowNode['data']['runStatus']>;
+  rows: number | null;
+}
+
+/**
+ * 按 flowId 缓存节点终态与成功行数；RUNNING 不落盘，避免重启后显示卡在运行中。
+ * 兼容旧格式：旧值是纯状态字符串（如 "SUCCESS"），行数视为 null。
+ */
+function readRunStateCache(flowId: string): Record<string, CachedRunState> {
   try {
     const raw = localStorage.getItem(`${RUN_STATUS_KEY_PREFIX}${flowId}`);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const result: Record<string, NonNullable<FlowNode['data']['runStatus']>> = {};
-    Object.entries(parsed || {}).forEach(([id, status]) => {
-      const value = String(status || '').toUpperCase() as NonNullable<FlowNode['data']['runStatus']>;
-      if (TERMINAL_STATUS.has(value)) result[id] = value;
+    const result: Record<string, CachedRunState> = {};
+    Object.entries(parsed || {}).forEach(([id, value]) => {
+      if (value && typeof value === 'object') {
+        const entry = value as Record<string, unknown>;
+        const status = String(entry.status || '').toUpperCase() as NonNullable<
+          FlowNode['data']['runStatus']
+        >;
+        if (!TERMINAL_STATUS.has(status)) return;
+        result[id] = {
+          status,
+          rows: typeof entry.rows === 'number' && Number.isFinite(entry.rows) ? entry.rows : null,
+        };
+        return;
+      }
+      const status = String(value || '').toUpperCase() as NonNullable<FlowNode['data']['runStatus']>;
+      if (TERMINAL_STATUS.has(status)) result[id] = { status, rows: null };
     });
     return result;
   } catch {
@@ -112,10 +133,7 @@ function readRunStatusCache(flowId: string): Record<string, NonNullable<FlowNode
   }
 }
 
-function writeRunStatusCache(
-  flowId: string,
-  cache: Record<string, NonNullable<FlowNode['data']['runStatus']>>,
-) {
+function writeRunStateCache(flowId: string, cache: Record<string, CachedRunState>) {
   try {
     localStorage.setItem(`${RUN_STATUS_KEY_PREFIX}${flowId}`, JSON.stringify(cache));
   } catch {
@@ -172,7 +190,8 @@ interface FlowState {
   /** 路由离开前请求确认；无脏草稿时返回 true 表示可直接跳转。 */
   requestLeave: (path: string) => boolean;
   resolveLeave: (action: 'save' | 'discard' | 'cancel') => Promise<{ go: boolean; error?: string }>;
-  setRunStatus: (id: string, status: FlowNode['data']['runStatus']) => void;
+  /** rows 省略时：SUCCESS 保留原行数，其余状态清空行数。 */
+  setRunStatus: (id: string, status: FlowNode['data']['runStatus'], rows?: number | null) => void;
   setSelected: (id: string | null) => void;
   setViewport: (viewport: FlowViewport) => void;
   swapJoinInputs: (nodeId: string) => void;
@@ -188,7 +207,41 @@ function nowTime() {
 
 let edgeSeq = 0;
 
-export const useFlowStore = create<FlowState>((set, get) => ({
+export const useFlowStore = create<FlowState>((set, get) => {
+  /** 清除指定节点集合的运行状态与本地缓存；没有变化时不触发渲染。 */
+  const clearRunStatesByIds = (ids: Iterable<string>) => {
+    const idSet = new Set(ids);
+    if (!idSet.size) return;
+    const { nodes, flow } = get();
+    let nodesTouched = false;
+    const nextNodes = nodes.map((node) => {
+      if (!idSet.has(node.id)) return node;
+      if (node.data.runStatus == null && node.data.runRows == null) return node;
+      nodesTouched = true;
+      return { ...node, data: { ...node.data, runStatus: null, runRows: null } };
+    });
+    const flowId = flow?.id;
+    const cache = flowId ? readRunStateCache(flowId) : {};
+    let cacheTouched = false;
+    idSet.forEach((id) => {
+      if (cache[id]) {
+        delete cache[id];
+        cacheTouched = true;
+      }
+    });
+    if (nodesTouched) set({ nodes: nextNodes });
+    if (flowId && cacheTouched) writeRunStateCache(flowId, cache);
+  };
+
+  /** 清除根节点及其全部下游后代的运行状态（配置或连线变化后避免误判“已执行”）。 */
+  const clearRunStatesWithDescendants = (rootIds: string[]) => {
+    if (!rootIds.length) return;
+    const ids = descendantsOf(rootIds, get().edges);
+    rootIds.forEach((id) => ids.add(id));
+    clearRunStatesByIds(ids);
+  };
+
+  return {
   flow: null,
   nodes: [],
   edges: [],
@@ -221,7 +274,7 @@ export const useFlowStore = create<FlowState>((set, get) => ({
     });
     try {
       const flow = await getFlow(id);
-      const cachedStatus = readRunStatusCache(flow.id);
+      const cachedRun = readRunStateCache(flow.id);
       set({
         flow,
         nodes: (flow.nodes || []).map((n) => ({
@@ -230,7 +283,8 @@ export const useFlowStore = create<FlowState>((set, get) => ({
           data: {
             ...n.data,
             label: displayLabel(n.data.kind, n.data.label),
-            runStatus: cachedStatus[n.id] || null,
+            runStatus: cachedRun[n.id]?.status || null,
+            runRows: cachedRun[n.id]?.rows ?? null,
           },
         })),
         edges: flow.edges || [],
@@ -251,6 +305,9 @@ export const useFlowStore = create<FlowState>((set, get) => ({
     const prev = get();
     const nodes = applyNodeChanges(changes, prev.nodes) as FlowNode[];
     const removed = changes.filter((c) => c.type === 'remove').map((c) => (c as { id: string }).id);
+    // 删除前先按原有连线找出受影响的下游，删除后其输入已改变，不能沿用旧结果。
+    const affected = removed.length ? descendantsOf(removed, prev.edges) : null;
+    removed.forEach((id) => affected?.add(id));
     let edges = prev.edges;
     if (removed.length) {
       const ids = new Set(nodes.map((n) => n.id));
@@ -265,6 +322,7 @@ export const useFlowStore = create<FlowState>((set, get) => ({
       changeSeq: structural ? prev.changeSeq + 1 : prev.changeSeq,
       saveStatus: structural ? 'dirty' : prev.saveStatus,
     });
+    if (affected) clearRunStatesByIds(affected);
   },
 
   onEdgesChange: (changes) => {
@@ -276,6 +334,24 @@ export const useFlowStore = create<FlowState>((set, get) => ({
       changeSeq: structural ? prev.changeSeq + 1 : prev.changeSeq,
       saveStatus: structural ? 'dirty' : prev.saveStatus,
     });
+    if (!structural) return;
+    // 连线增删会改变节点输入，受影响的目标节点及其下游不能再沿用旧执行结果。
+    const affected: string[] = [];
+    changes.forEach((c) => {
+      if (c.type === 'remove') {
+        const old = prev.edges.find((e) => e.id === c.id);
+        if (old) affected.push(old.target);
+      } else if (c.type === 'add') {
+        const item = (c as { item?: FlowEdge }).item;
+        if (item?.target) affected.push(item.target);
+      } else if (c.type === 'replace') {
+        const item = (c as { item?: FlowEdge }).item;
+        if (item?.target) affected.push(item.target);
+        const old = prev.edges.find((e) => e.id === (c as { id?: string }).id);
+        if (old?.target) affected.push(old.target);
+      }
+    });
+    clearRunStatesWithDescendants(affected);
   },
 
   connect: (conn) => {
@@ -294,6 +370,8 @@ export const useFlowStore = create<FlowState>((set, get) => ({
       changeSeq: prev.changeSeq + 1,
       saveStatus: 'dirty',
     });
+    // 新连线改变目标节点的输入来源，清除该节点及下游旧的执行结果。
+    clearRunStatesWithDescendants([edge.target]);
   },
 
   addNode: (node) => {
@@ -309,6 +387,9 @@ export const useFlowStore = create<FlowState>((set, get) => ({
   removeNodes: (ids) => {
     const prev = get();
     const idSet = new Set(ids);
+    // 先按删除前的连线找出受影响的下游，删除后其输入已改变，不能沿用旧结果。
+    const affected = descendantsOf(ids, prev.edges);
+    ids.forEach((id) => affected.add(id));
     const drafts = { ...prev.drafts };
     const baselines = { ...prev.baselines };
     const silentDrafts = { ...prev.silentDrafts };
@@ -327,6 +408,7 @@ export const useFlowStore = create<FlowState>((set, get) => ({
       baselines,
       silentDrafts,
     });
+    clearRunStatesByIds(affected);
   },
 
   updateNodeConfig: (id, config) => {
@@ -442,6 +524,8 @@ export const useFlowStore = create<FlowState>((set, get) => ({
         lastSavedAt: nowTime(),
         baselines: { ...prevBaselines, [id]: draft },
       });
+      // 配置真正落盘后，该节点及其下游的旧执行结果失效，避免“执行此节点”误判上游已执行。
+      clearRunStatesWithDescendants([id]);
       return null;
     } catch (e) {
       // 保存失败：画布回滚到保存前，草稿恢复，保持脏状态。
@@ -571,23 +655,31 @@ export const useFlowStore = create<FlowState>((set, get) => ({
     return { go: true };
   },
 
-  setRunStatus: (id, status) => {
+  setRunStatus: (id, status, rows) => {
     const prev = get();
-    set({
-      nodes: prev.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, runStatus: status } } : n)),
-    });
+    const current = prev.nodes.find((n) => n.id === id);
+    if (!current) return;
+    // 显式传入 rows 时以传入值为准；否则 SUCCESS 沿用原行数，其余状态清空。
+    const nextRows =
+      status === 'SUCCESS' ? (rows === undefined ? current.data.runRows ?? null : rows) : null;
+    if (current.data.runStatus === status && (current.data.runRows ?? null) === nextRows) return;
+    const nodes = prev.nodes.map((n) =>
+      n.id === id ? { ...n, data: { ...n.data, runStatus: status, runRows: nextRows } } : n,
+    );
+    set({ nodes });
     const flowId = prev.flow?.id;
     if (!flowId) return;
-    const cache = readRunStatusCache(flowId);
+    const cache = readRunStateCache(flowId);
     if (status && TERMINAL_STATUS.has(status)) {
-      if (cache[id] !== status) {
-        cache[id] = status;
-        writeRunStatusCache(flowId, cache);
+      const cached = cache[id];
+      if (!cached || cached.status !== status || cached.rows !== nextRows) {
+        cache[id] = { status, rows: nextRows };
+        writeRunStateCache(flowId, cache);
       }
     } else if (cache[id]) {
       // RUNNING / 清空：移除旧终态，避免新一次执行仍显示上一次结果。
       delete cache[id];
-      writeRunStatusCache(flowId, cache);
+      writeRunStateCache(flowId, cache);
     }
   },
 
@@ -617,6 +709,8 @@ export const useFlowStore = create<FlowState>((set, get) => ({
       return e;
     });
     set({ edges: next, changeSeq: prev.changeSeq + 1, saveStatus: 'dirty' });
+    // 左右输入互换会改变 Join 结果，清除该节点及下游旧状态。
+    clearRunStatesWithDescendants([nodeId]);
   },
 
   save: async (force = false) => {
@@ -644,4 +738,5 @@ export const useFlowStore = create<FlowState>((set, get) => ({
       set({ saveStatus: 'error', saveError: (e as Error).message || '画布保存失败' });
     }
   },
-}));
+  };
+});

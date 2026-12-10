@@ -628,6 +628,8 @@ export interface FlowNodeData extends Record<string, unknown> {
   config: AnyNodeConfig;
   warning?: string | null;
   runStatus?: 'RUNNING' | 'SUCCESS' | 'FAILED' | 'SKIPPED' | null;
+  /** 最近一次成功执行产生的数据条数；仅 SUCCESS 时展示。 */
+  runRows?: number | null;
 }
 
 export type FlowNode = Node<FlowNodeData>;

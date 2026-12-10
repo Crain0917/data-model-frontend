@@ -319,7 +319,8 @@ export default function FlowEditorPage() {
           nr.status === 'PENDING' || nr.status === 'WAITING'
             ? 'RUNNING'
             : (nr.status as 'RUNNING' | 'SUCCESS' | 'FAILED' | 'SKIPPED');
-        setRunStatus(n.id, status);
+        // 成功节点写入本次执行行数；其余状态清空，避免展示过期条数。
+        setRunStatus(n.id, status, status === 'SUCCESS' ? nr.rows ?? null : null);
       });
     },
     [setRunStatus],
@@ -367,22 +368,40 @@ export default function FlowEditorPage() {
     [applyRunStatuses, message, setFlowMeta],
   );
 
-  /** 执行当前节点：reuseUpstream=false，后端先跑上游链再跑本节点。 */
+  /**
+   * 执行当前节点：直接上游全部已成功（SUCCESS/SKIPPED）时复用其结果，只执行本节点；
+   * 否则 reuseUpstream=false，由后端从缺失的前置节点起按依赖顺序执行。
+   */
   const runSingleNode = useCallback(
     async (nodeId: string): Promise<{ ok: boolean; message?: string }> => {
       if (!flow) return { ok: false, message: '任务尚未加载完成，请稍后重试' };
       if (running) return { ok: false, message: '当前已有任务在执行中，请稍后再试' };
       if (!(await whenDraftsResolved())) return { ok: false, message: '已取消执行' };
+      const state = useFlowStore.getState();
+      const target = state.nodes.find((n) => n.id === nodeId);
+      if (!target) return { ok: false, message: '节点不存在，请刷新画布后重试' };
+      const upstreamIds = [...new Set(state.edges.filter((e) => e.target === nodeId).map((e) => e.source))];
+      const upstreamReady =
+        upstreamIds.length > 0 &&
+        upstreamIds.every((id) => {
+          const status = state.nodes.find((n) => n.id === id)?.data.runStatus;
+          return status === 'SUCCESS' || status === 'SKIPPED';
+        });
+      const reuseUpstream = target.data.kind !== 'source' && upstreamReady;
       setRunning(true);
       setMiddleRunning(false);
       stopPolling();
       const token = pollToken.current;
       message.loading({ content: '节点执行提交中…', key: 'flow-run', duration: 0 });
       try {
-        const runId = await startNodeRun(flow.id, nodeId, false);
+        const runId = await startNodeRun(flow.id, nodeId, reuseUpstream);
         setRunStatus(nodeId, 'RUNNING');
         setLastRun(null);
-        message.loading({ content: `节点执行中（run #${runId}）…`, key: 'flow-run', duration: 0 });
+        message.loading({
+          content: `节点执行中${reuseUpstream ? '（复用上游结果）' : ''}（run #${runId}）…`,
+          key: 'flow-run',
+          duration: 0,
+        });
         pollRun(runId, token);
         return { ok: true };
       } catch (e) {

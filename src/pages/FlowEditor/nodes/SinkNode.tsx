@@ -1,7 +1,9 @@
+import { useState } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { ExportOutlined, WarningFilled } from '@ant-design/icons';
 import type { FlowNode, SinkConfig } from '../../../types';
 import RunBadge from './RunBadge';
+import NodeRows from './NodeRows';
 
 export default function SinkNode({ data, selected }: NodeProps<FlowNode>) {
   const cfg = data.config as Partial<SinkConfig>;
@@ -11,9 +13,10 @@ export default function SinkNode({ data, selected }: NodeProps<FlowNode>) {
   const watermark = cfg.watermarkColumn
     ? `水位线：${cfg.watermarkColumn}`
     : '水位线：未设置';
+  const [rowsOpen, setRowsOpen] = useState(false);
   return (
-    <div className={`flow-node${selected ? ' is-selected' : ''}`} title={target}>
-      <div className="sink-node" style={{ background: data.color }}>
+    <div className={`flow-node${selected ? ' is-selected' : ''}`}>
+      <div className="sink-node" style={{ background: data.color }} title={target}>
         <div className="node-icon" style={{ background: 'rgba(255,255,255,.55)', color: '#166534' }}>
           <ExportOutlined />
         </div>
@@ -27,7 +30,13 @@ export default function SinkNode({ data, selected }: NodeProps<FlowNode>) {
           <WarningFilled />
         </span>
       ) : null}
-      <RunBadge status={data.runStatus} />
+      <RunBadge
+        status={data.runStatus}
+        rows={data.runRows}
+        expanded={rowsOpen}
+        onToggle={() => setRowsOpen((open) => !open)}
+      />
+      <NodeRows status={data.runStatus} rows={data.runRows} visible={rowsOpen} />
       <Handle id="in-0" type="target" position={Position.Left} className="flow-handle" />
     </div>
   );

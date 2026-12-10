@@ -1,13 +1,16 @@
+import { useState } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { WarningFilled } from '@ant-design/icons';
 import type { FlowNode } from '../../../types';
 import { NODE_META } from '../../../utils/nodeMeta';
 import RunBadge from './RunBadge';
+import NodeRows from './NodeRows';
 import NodeExportButton from './NodeExportButton';
 
 export default function TransformNode({ id, data, selected }: NodeProps<FlowNode>) {
   const meta = NODE_META[data.kind];
   const isJoin = data.kind === 'join';
+  const [rowsOpen, setRowsOpen] = useState(false);
   return (
     <div className={`flow-node${selected ? ' is-selected' : ''}`}>
       <div className="transform-wrap">
@@ -47,7 +50,13 @@ export default function TransformNode({ id, data, selected }: NodeProps<FlowNode
           <WarningFilled />
         </span>
       ) : null}
-      <RunBadge status={data.runStatus} />
+      <RunBadge
+        status={data.runStatus}
+        rows={data.runRows}
+        expanded={rowsOpen}
+        onToggle={() => setRowsOpen((open) => !open)}
+      />
+      <NodeRows status={data.runStatus} rows={data.runRows} visible={rowsOpen} />
       <NodeExportButton nodeId={id} />
     </div>
   );

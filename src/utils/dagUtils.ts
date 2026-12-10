@@ -235,6 +235,27 @@ export function findUpstream(nodeId: string, nodes: FlowNode[], edges: FlowEdge[
   return nodes.find((n) => n.id === edge.source);
 }
 
+/** 沿 edges（source → target）收集所有下游后代 id；结果不含传入的根节点。 */
+export function descendantsOf(rootIds: Iterable<string>, edges: FlowEdge[]): Set<string> {
+  const children = new Map<string, string[]>();
+  edges.forEach((edge) => {
+    const list = children.get(edge.source);
+    if (list) list.push(edge.target);
+    else children.set(edge.source, [edge.target]);
+  });
+  const result = new Set<string>();
+  const queue = [...rootIds];
+  while (queue.length) {
+    const id = queue.shift() as string;
+    (children.get(id) || []).forEach((child) => {
+      if (result.has(child)) return;
+      result.add(child);
+      queue.push(child);
+    });
+  }
+  return result;
+}
+
 /** 沿单输入链路向上找 Source 的数据源方言；多输入节点（join/union）不猜测。 */
 export function sourceDialectOf(
   nodeId: string,

@@ -335,7 +335,13 @@ export default function ConfigDrawer({
       </Button>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         {draftStatus}
-        <Tooltip title={blocking.length ? blocking.join('；') : '先执行其所有前置节点，不会执行后置节点'}>
+        <Tooltip
+          title={
+            blocking.length
+              ? blocking.join('；')
+              : '已执行的上游节点直接复用；有未执行的上游时先执行它们，再执行本节点'
+          }
+        >
           <Button
             size="small"
             icon={<ThunderboltOutlined />}
