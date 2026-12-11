@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState, type Key } from 'react';
-import { Alert, Button, Empty, Segmented, Skeleton, Tooltip, Tree } from 'antd';
+import { Alert, Button, Empty, Input, Segmented, Skeleton, Tooltip, Tree } from 'antd';
 import type { DataNode } from 'antd/es/tree';
 import {
   ApartmentOutlined,
   FolderOutlined,
   MenuFoldOutlined,
   ReloadOutlined,
+  SearchOutlined,
   TableOutlined,
 } from '@ant-design/icons';
 import type { DataSource } from '../../types';
@@ -43,6 +44,26 @@ function collectCatalogKeys(nodes: AssetTreeNode[]): string[] {
   return keys;
 }
 
+/**
+ * 资产搜索：只按表的展示名 / 源表名模糊匹配；
+ * 目录节点仅作为命中表的父级路径保留，目录名本身不参与匹配。
+ */
+function filterAssetTree(nodes: AssetTreeNode[], query: string): AssetTreeNode[] {
+  const result: AssetTreeNode[] = [];
+  nodes.forEach((node) => {
+    const childMatches = filterAssetTree(node.children || [], query);
+    const tableMatches = (node.tables || []).filter(
+      (table) =>
+        table.displayName.toLowerCase().includes(query) ||
+        table.sourceTable.toLowerCase().includes(query),
+    );
+    if (childMatches.length || tableMatches.length) {
+      result.push({ ...node, children: childMatches, tables: tableMatches });
+    }
+  });
+  return result;
+}
+
 export default function SourceTreePanel({
   dataSources,
   loading,
@@ -55,6 +76,14 @@ export default function SourceTreePanel({
   const [assetLoading, setAssetLoading] = useState(true);
   const [assetError, setAssetError] = useState<string | null>(null);
   const [expandedKeys, setExpandedKeys] = useState<Key[]>([]);
+  const [searchInput, setSearchInput] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // 轻量防抖：只过滤已有树数据，不触发后端请求。
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearchQuery(searchInput.trim()), 180);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
 
   const toggleExpanded = (key: string) => {
     setExpandedKeys((prev) => (prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]));
@@ -135,12 +164,25 @@ export default function SourceTreePanel({
       };
     });
 
+  const filteredAssetTree = useMemo(() => {
+    const query = searchQuery.toLowerCase();
+    if (!query) return assetTree;
+    return filterAssetTree(assetTree, query);
+  }, [assetTree, searchQuery]);
+
   const assetTreeData = useMemo(
-    () => toTreeData(assetTree),
+    () => toTreeData(filteredAssetTree),
     // tableNode/toTreeData 只依赖当前资产树数据。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [assetTree],
+    [filteredAssetTree],
   );
+
+  const assetSearchExpandedKeys = useMemo(
+    () => collectCatalogKeys(filteredAssetTree),
+    [filteredAssetTree],
+  );
+
+  const searchingAssets = Boolean(searchQuery);
 
   return (
     <section className="editor-col editor-col--source-tree">
@@ -171,11 +213,24 @@ export default function SourceTreePanel({
           block
           size="small"
           value={segment}
-          onChange={(value) => setSegment(value as PanelSegment)}
+          onChange={(value) => {
+            setSegment(value as PanelSegment);
+            setSearchInput('');
+            setSearchQuery('');
+          }}
           options={[
             { label: '数据资产', value: 'assets' },
             { label: '数据源', value: 'datasource' },
           ]}
+        />
+        <Input
+          allowClear
+          size="small"
+          className="source-tree-search"
+          prefix={<SearchOutlined />}
+          placeholder={segment === 'assets' ? '搜索表名或中文名称' : '搜索表名'}
+          value={searchInput}
+          onChange={(event) => setSearchInput(event.target.value)}
         />
       </div>
 
@@ -206,13 +261,20 @@ export default function SourceTreePanel({
                 </span>
               }
             />
+          ) : searchingAssets && !filteredAssetTree.length ? (
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description={<span className="soft-label">未找到匹配的表</span>}
+            />
           ) : (
             <Tree
               blockNode
               showLine={{ showLeafIcon: false }}
               treeData={assetTreeData}
-              expandedKeys={expandedKeys}
-              onExpand={setExpandedKeys}
+              expandedKeys={searchingAssets ? assetSearchExpandedKeys : expandedKeys}
+              onExpand={(keys) => {
+                if (!searchingAssets) setExpandedKeys(keys);
+              }}
             />
           )
         ) : (
@@ -224,6 +286,7 @@ export default function SourceTreePanel({
             dragType="application/x-flow-table"
             onAddTable={onAddTable}
             showEngineTag
+            search={searchQuery}
           />
         )}
       </div>

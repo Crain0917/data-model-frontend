@@ -171,6 +171,8 @@ interface FlowState {
   pendingDraft: DraftPrompt | null;
   /** 顶部导航离开编辑器时待确认的目标路径。 */
   pendingLeavePath: string | null;
+  /** 画布双击节点发起的预览请求；由 ConfigDrawer 在节点选中后消费。 */
+  previewRequest: { nodeId: string; nonce: number } | null;
   load: (id: string) => Promise<void>;
   setNodes: (nodes: FlowNode[]) => void;
   onNodesChange: (changes: NodeChange<FlowNode>[]) => void;
@@ -185,6 +187,9 @@ interface FlowState {
   /** 返回 null 表示保存成功；否则返回后端中文原因（草稿已回滚保留）。 */
   saveNodeDraft: (id: string) => Promise<string | null>;
   requestSelect: (nextId: string | null) => void;
+  /** 双击节点：请求选中后直接打开该节点数据预览。 */
+  requestPreview: (nodeId: string) => void;
+  consumePreviewRequest: () => void;
   resolveDraftPrompt: (action: 'save' | 'discard' | 'cancel') => Promise<string | null>;
   whenDraftsResolved: () => Promise<boolean>;
   /** 路由离开前请求确认；无脏草稿时返回 true 表示可直接跳转。 */
@@ -206,6 +211,7 @@ function nowTime() {
 }
 
 let edgeSeq = 0;
+let previewSeq = 0;
 
 export const useFlowStore = create<FlowState>((set, get) => {
   /** 清除指定节点集合的运行状态与本地缓存；没有变化时不触发渲染。 */
@@ -258,6 +264,7 @@ export const useFlowStore = create<FlowState>((set, get) => {
   silentDrafts: {},
   pendingDraft: null,
   pendingLeavePath: null,
+  previewRequest: null,
 
   load: async (id) => {
     draftActionResolve = null;
@@ -271,6 +278,7 @@ export const useFlowStore = create<FlowState>((set, get) => {
       silentDrafts: {},
       pendingDraft: null,
       pendingLeavePath: null,
+      previewRequest: null,
     });
     try {
       const flow = await getFlow(id);
@@ -561,6 +569,13 @@ export const useFlowStore = create<FlowState>((set, get) => {
     if (current && prev.drafts[current] && !prev.silentDrafts[current]) get().discardDraft(current);
     get().setSelected(nextId);
   },
+
+  requestPreview: (nodeId) => {
+    previewSeq += 1;
+    set({ previewRequest: { nodeId, nonce: previewSeq } });
+  },
+
+  consumePreviewRequest: () => set({ previewRequest: null }),
 
   resolveDraftPrompt: async (action) => {
     const prev = get();

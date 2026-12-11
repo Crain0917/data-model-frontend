@@ -8,7 +8,6 @@ import type {
   FlowNode,
   FlowRun,
 } from '../../../types';
-import { NODE_COLORS } from '../../../utils/nodeMeta';
 import { displayDorisType } from '../../../utils/dorisType';
 import { fieldLabel } from '../../../utils/fieldLabel';
 
@@ -49,19 +48,8 @@ export function NodeCommon({ node, onMeta }: { node: FlowNode; onMeta: PanelProp
           placeholder="节点名称"
         />
       </div>
-      <div style={{ marginTop: 10, display: 'flex', alignItems: 'center', gap: 10 }}>
-        <span className="form-hint">节点颜色</span>
-        <div className="color-dots">
-          {NODE_COLORS.map((color) => (
-            <button
-              key={color}
-              className={`color-dot${node.data.color === color ? ' active' : ''}`}
-              style={{ background: color }}
-              onClick={() => onMeta({ color })}
-              aria-label="选择节点颜色"
-            />
-          ))}
-        </div>
+      <div className="form-hint" style={{ marginTop: 8 }}>
+        节点颜色由所属类别统一决定，无需单独设置。
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App, Button, Modal, Tooltip } from 'antd';
 import {
   CloseOutlined,
@@ -8,8 +8,9 @@ import {
   ThunderboltOutlined,
 } from '@ant-design/icons';
 import type { DataSource, FieldDef, FlowEdge, FlowNode, FlowRun } from '../../types';
-import { NODE_META } from '../../utils/nodeMeta';
+import { CATEGORY_META, NODE_META, nodeCategory } from '../../utils/nodeMeta';
 import { toDagJson } from '../../utils/dagJson';
+import { outputFields } from '../../utils/dagUtils';
 import { blockingIssues } from '../../utils/validation';
 import { draftDirty, useFlowStore } from './store';
 import SqlModal from '../../components/SqlModal';
@@ -68,6 +69,8 @@ export default function ConfigDrawer({
   const saveNodeDraft = useFlowStore((s) => s.saveNodeDraft);
   const resolveDraftPrompt = useFlowStore((s) => s.resolveDraftPrompt);
   const discardDraft = useFlowStore((s) => s.discardDraft);
+  const previewRequest = useFlowStore((s) => s.previewRequest);
+  const consumePreviewRequest = useFlowStore((s) => s.consumePreviewRequest);
 
   const [expanded, setExpanded] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
@@ -146,25 +149,65 @@ export default function ConfigDrawer({
     if (!node) return;
     setSqlModal({ open: true, sql, title: `${node.data.label} · SQL 预览` });
   };
+  /**
+   * 复用面板内「预览数据」同一管线：nodeId + 当前 effectiveNodes 生成的 dagJson
+   * （含未保存草稿）+ outputFields 兜底列 + 100 行限制。
+   * fields 省略时按当前配置推导，供双击节点直接预览。
+   */
+  const openPreview = useCallback(
+    (target: FlowNode, fields?: FieldDef[]) => {
+      const isLlm = target.data.kind === 'llm';
+      // 大模型预览条数 = 面板里的「单次批量处理行数」，与后端按该批次取数保持一致。
+      const rawBatch = Number(
+        (target.data.config as unknown as Record<string, unknown> | undefined)?.batchRows,
+      );
+      const llmBatch =
+        Number.isFinite(rawBatch) && rawBatch > 0 ? Math.max(1, Math.min(200, Math.round(rawBatch))) : 20;
+      setPreview({
+        open: true,
+        fields: fields ?? outputFields(target, effectiveNodes, edges),
+        title: `${target.data.label} · 数据预览`,
+        nodeId: target.id,
+        dagJson: toDagJson(effectiveNodes, edges),
+        limit: isLlm ? llmBatch : 100,
+        notice: isLlm
+          ? `本次预览取 ${llmBatch} 行：预览条数等于面板中「单次批量处理行数」，会真实调用模型，可能产生费用。`
+          : undefined,
+      });
+    },
+    [effectiveNodes, edges],
+  );
+
   const onPreviewData = (fields: FieldDef[]) => {
-    if (!node) return;
-    const isLlm = node.data.kind === 'llm';
-    // 大模型预览条数 = 面板里的「单次批量处理行数」，与后端按该批次取数保持一致。
-    const rawBatch = Number((node.data.config as unknown as Record<string, unknown> | undefined)?.batchRows);
-    const llmBatch =
-      Number.isFinite(rawBatch) && rawBatch > 0 ? Math.max(1, Math.min(200, Math.round(rawBatch))) : 20;
-    setPreview({
-      open: true,
-      fields,
-      title: `${node.data.label} · 数据预览`,
-      nodeId: node.id,
-      dagJson: toDagJson(effectiveNodes, edges),
-      limit: isLlm ? llmBatch : 100,
-      notice: isLlm
-        ? `本次预览取 ${llmBatch} 行：预览条数等于面板中「单次批量处理行数」，会真实调用模型，可能产生费用。`
-        : undefined,
-    });
+    if (node) openPreview(node, fields);
   };
+
+  // 画布双击节点请求预览：等该节点被选中后消费请求；若用户取消切换则丢弃请求。
+  const lastPreviewNonce = useRef(0);
+  useEffect(() => {
+    if (!previewRequest) return;
+    if (lastPreviewNonce.current === previewRequest.nonce) return;
+    const target = effectiveNodes.find((n) => n.id === previewRequest.nodeId);
+    if (!target || selectedId !== target.id) {
+      if (!pendingDraft) consumePreviewRequest();
+      return;
+    }
+    lastPreviewNonce.current = previewRequest.nonce;
+    consumePreviewRequest();
+    if (target.data.kind === 'sink') {
+      message.info('Sink 节点无数据预览');
+      return;
+    }
+    openPreview(target);
+  }, [
+    previewRequest,
+    effectiveNodes,
+    selectedId,
+    pendingDraft,
+    consumePreviewRequest,
+    openPreview,
+    message,
+  ]);
 
   const saveDraft = async () => {
     if (!node || !dirty) return;
@@ -373,6 +416,8 @@ export default function ConfigDrawer({
 
   const pendingLabel =
     nodes.find((n) => n.id === selectedId)?.data.label || '当前节点';
+  // 字段处理按新标识色 #E8F0FE 配深蓝字；其余类别保持原有图标配色。
+  const categoryMeta = node ? CATEGORY_META[nodeCategory(node.data.kind)] : null;
 
   return (
     <>
@@ -380,7 +425,18 @@ export default function ConfigDrawer({
         <div className="config-head">
           <div
             className="config-head-icon"
-            style={{ background: node ? `${meta.tint}1f` : 'transparent', color: meta.tint }}
+            style={{
+              background: categoryMeta
+                ? categoryMeta.key === 'field'
+                  ? categoryMeta.soft
+                  : `${categoryMeta.accent}1f`
+                : 'transparent',
+              color: categoryMeta
+                ? categoryMeta.key === 'field'
+                  ? categoryMeta.deep
+                  : categoryMeta.accent
+                : meta.tint,
+            }}
           >
             {meta.icon}
           </div>

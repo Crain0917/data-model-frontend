@@ -27,7 +27,7 @@ import type {
   UnionConfig,
   ValueMapperConfig,
 } from '../types';
-import { DEFAULT_NODE_NAME, NODE_META } from './nodeMeta';
+import { DEFAULT_NODE_NAME, NODE_META, nodeAccent, nodeCategory } from './nodeMeta';
 import { defaultComment, resolvePhysicalName } from './fieldNaming';
 
 /** 需求-2026-11-26 §5.7 默认 Prompt，LLM 面板「恢复默认模板」共用。 */
@@ -217,7 +217,8 @@ export function createNode(
     data: {
       label: label || DEFAULT_NODE_NAME[kind],
       kind,
-      color: NODE_META[kind].color,
+      // 新节点写入类别色（Source 沿用蓝色浅底）；渲染仍按 kind 推导，不依赖此字段。
+      color: nodeCategory(kind) === 'source' ? NODE_META.source.color : nodeAccent(kind),
       config: config || defaultConfig(kind),
     },
   } as unknown as FlowNode;

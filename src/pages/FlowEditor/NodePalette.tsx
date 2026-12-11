@@ -8,7 +8,7 @@ export default function NodePalette({ onAdd }: { onAdd: (kind: FlowNodeKind) => 
     const rtl = group.direction === 'rtl';
     return (
       <div className={`palette-group${rtl ? ' reverse' : ''}`} key={group.key}>
-        <div className="palette-group-head">
+        <div className={`palette-group-head node-cat--${group.key}`}>
           <span>{group.label}</span>
           <span className="palette-group-dir" title={rtl ? '算子从右往左排列' : '算子从左往右排列'}>
             {rtl ? <ArrowLeftOutlined /> : <ArrowRightOutlined />}
@@ -20,7 +20,7 @@ export default function NodePalette({ onAdd }: { onAdd: (kind: FlowNodeKind) => 
             return (
               <Tooltip key={kind} title={meta.desc} placement="bottom">
                 <div
-                  className="palette-item"
+                  className={`palette-item node-cat--${group.key}`}
                   draggable
                   onDragStart={(e) => {
                     e.dataTransfer.setData('application/x-flow-node', kind);
@@ -28,9 +28,7 @@ export default function NodePalette({ onAdd }: { onAdd: (kind: FlowNodeKind) => 
                   }}
                   onClick={() => onAdd(kind)}
                 >
-                  <span className="palette-icon" style={{ background: `${meta.tint}1f`, color: meta.tint }}>
-                    {meta.icon}
-                  </span>
+                  <span className="palette-icon">{meta.icon}</span>
                   <span>{meta.label}</span>
                 </div>
               </Tooltip>

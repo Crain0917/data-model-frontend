@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type Key, type ReactNode } from 'react';
-import { App, Alert, Button, Skeleton, Tree } from 'antd';
+import { App, Alert, Button, Empty, Skeleton, Tree } from 'antd';
 import type { DataNode } from 'antd/es/tree';
 import {
   DatabaseOutlined,
@@ -34,6 +34,8 @@ interface Props {
   /** 数据源行是否展示「计算引擎」标签。 */
   showEngineTag?: boolean;
   className?: string;
+  /** 纯前端搜索：仅按已加载的表名匹配，数据源节点只作为命中表的父级保留。 */
+  search?: string;
 }
 
 function updateNodeChildren(nodes: DataNode[], key: string, children: DataNode[]): DataNode[] {
@@ -53,6 +55,7 @@ export default function DataSourceTree({
   onAddTable,
   showEngineTag = true,
   className,
+  search = '',
 }: Props) {
   const { message } = App.useApp();
   const [treeData, setTreeData] = useState<DataNode[]>([]);
@@ -173,9 +176,25 @@ export default function DataSourceTree({
     onRetry?.();
   };
 
+  const searchQuery = search.trim().toLowerCase();
+
+  // 只过滤本地已加载的树数据（不新增后端请求）；仅按表名匹配，数据源节点只作为父级保留。
+  const visibleTree = useMemo(() => {
+    if (!searchQuery) return treeData;
+    return treeData.flatMap((node) => {
+      const children = node.children || [];
+      const matched = children.filter((child) => {
+        const matchedKey = /^tbl:\d+:(.*)$/.exec(String(child.key));
+        return matchedKey ? matchedKey[1].toLowerCase().includes(searchQuery) : false;
+      });
+      if (!matched.length) return [];
+      return [{ ...node, children: matched }];
+    });
+  }, [treeData, searchQuery]);
+
   const tree = useMemo(
     () =>
-      treeData.map((node) => ({
+      visibleTree.map((node) => ({
         ...node,
         title: (
           <span className="source-tree-node-wrap">
@@ -184,7 +203,15 @@ export default function DataSourceTree({
           </span>
         ),
       })),
-    [treeData, loadingKeys],
+    [visibleTree, loadingKeys],
+  );
+
+  const searchExpandedKeys = useMemo(
+    () =>
+      visibleTree
+        .filter((node) => (node.children || []).length > 0)
+        .map((node) => String(node.key)),
+    [visibleTree],
   );
 
   if (loading) return <Skeleton active paragraph={{ rows: 6 }} title={false} />;
@@ -219,19 +246,30 @@ export default function DataSourceTree({
   return (
     <div className={`source-tree${className ? ` ${className}` : ''}`}>
       <div className="source-tree-toolbar">
-        <span className="source-tree-hint">展开数据源查看表，拖表到右侧或画布</span>
+        <span className="source-tree-hint">
+          {searchQuery ? '仅按表名搜索已展开加载的表' : '展开数据源查看表，拖表到右侧或画布'}
+        </span>
         <Button type="text" size="small" icon={<ReloadOutlined />} aria-label="刷新数据源树" onClick={reloadAll} />
       </div>
       <div className="source-tree-scroll">
-        <Tree
-          blockNode
-          selectable={false}
-          treeData={tree}
-          expandedKeys={expandedKeys}
-          onExpand={setExpandedKeys}
-          loadData={loadData}
-          showLine={{ showLeafIcon: false }}
-        />
+        {searchQuery && !tree.length ? (
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description={<span className="soft-label">未找到匹配的表</span>}
+          />
+        ) : (
+          <Tree
+            blockNode
+            selectable={false}
+            treeData={tree}
+            expandedKeys={searchQuery ? searchExpandedKeys : expandedKeys}
+            onExpand={(keys) => {
+              if (!searchQuery) setExpandedKeys(keys);
+            }}
+            loadData={loadData}
+            showLine={{ showLeafIcon: false }}
+          />
+        )}
       </div>
     </div>
   );

@@ -17,14 +17,19 @@ import {
 import { App, Button, Input, Modal, Radio } from 'antd';
 import {
   CloudDownloadOutlined,
-  CopyOutlined,
   DeleteOutlined,
   ThunderboltFilled,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import type { FlowEdge, FlowNode, FlowNodeKind } from '../../types';
-import { NODE_GROUPS, NODE_META } from '../../utils/nodeMeta';
-import { createNode, newNodeId } from '../../utils/dagUtils';
+import {
+  CATEGORY_META,
+  NODE_GROUPS,
+  NODE_META,
+  nodeAccent,
+  type CategoryKey,
+} from '../../utils/nodeMeta';
+import { createNode } from '../../utils/dagUtils';
 import { getHelperLines } from '../../utils/helperLines';
 import { nodeWarning, validateConnection } from '../../utils/validation';
 import { listColumns } from '../../api/datasource';
@@ -59,24 +64,38 @@ function describeSeparator(value: string): string {
   return value;
 }
 
-const RING_LONG_PRESS_MS = 300;
-const RING_MOVE_TOLERANCE = 5;
-const RING_RADIUS = 98;
-const RING_OUTER_RADIUS = 192;
-const RING_GROUP_ANGLES = [-90, 0, 90, 180];
+/** 双击预览时忽略的热区：连线 Handle、执行角标、导出按钮、行数标签。 */
+const PREVIEW_IGNORE_SELECTOR =
+  '.react-flow__handle, .run-badge, .node-export, .node-rows, .node-badge';
 
-interface RingMenuState {
+interface AddMenuState {
   sourceId: string;
   x: number;
   y: number;
   groupKey: string | null;
-  hoveredKind: FlowNodeKind | null;
 }
 
-interface NodeContextMenuState {
-  nodeId: string;
-  x: number;
-  y: number;
+/** 环形添加菜单：容器尺寸、两级圆形按钮直径与圆心大圆直径（360px 紧凑版）。 */
+const RADIAL_SIZE = 360;
+const RADIAL_CENTER = RADIAL_SIZE / 2;
+/** 一级大类与二级算子的圆心都落在这个半径上。 */
+const RADIAL_RING_R = 124;
+const RADIAL_CATEGORY_D = 86;
+const RADIAL_OP_D = 66;
+/** 点开大类后圆心的大圆；返回玻璃小圆半径为其一半（直径 = 大圆半径）。 */
+const RADIAL_HUB_SIZE = 132;
+const RADIAL_BACK_SIZE = RADIAL_HUB_SIZE / 2;
+/** 四大类按顺时针排布并落在节点正上、正右、正下、正左：关联聚合（上）→ 行列转换（右）→ 字段处理（下）→ 数据输出（左）。 */
+const RADIAL_CATEGORIES: Array<{ key: CategoryKey; center: number }> = [
+  { key: 'aggregate', center: -90 },
+  { key: 'pivot', center: 0 },
+  { key: 'field', center: 90 },
+  { key: 'output', center: 180 },
+];
+
+function polarPoint(radius: number, angleDeg: number): { x: number; y: number } {
+  const rad = (angleDeg * Math.PI) / 180;
+  return { x: RADIAL_CENTER + Math.cos(rad) * radius, y: RADIAL_CENTER + Math.sin(rad) * radius };
 }
 
 const nodeTypes: NodeTypes = {
@@ -105,8 +124,6 @@ const nodeTypes: NodeTypes = {
 const edgeTypes: EdgeTypes = {
   smart: NearEndEdge,
 };
-
-const CONTEXT_GUARD_AFTER_GESTURE_MS = 350;
 
 interface Props {
   flowId: string;
@@ -150,6 +167,7 @@ function CanvasInner({ flowId, nodes, edges, fitSignal = 0 }: Props) {
   const addNode = useFlowStore((s) => s.addNode);
   const removeNodes = useFlowStore((s) => s.removeNodes);
   const requestSelect = useFlowStore((s) => s.requestSelect);
+  const requestPreview = useFlowStore((s) => s.requestPreview);
   const viewport = useFlowStore((s) => s.viewport);
   const setViewport = useFlowStore((s) => s.setViewport);
   const [dragOver, setDragOver] = useState(false);
@@ -168,110 +186,70 @@ function CanvasInner({ flowId, nodes, edges, fitSignal = 0 }: Props) {
   const [exportSeparator, setExportSeparator] = useState('');
   const [exportChecking, setExportChecking] = useState(false);
   const [exportSubmitting, setExportSubmitting] = useState(false);
-  const [ringMenu, setRingMenu] = useState<RingMenuState | null>(null);
-  const ringMenuRef = useRef<RingMenuState | null>(null);
-  const [nodeMenu, setNodeMenu] = useState<NodeContextMenuState | null>(null);
-  const nodeMenuRef = useRef<NodeContextMenuState | null>(null);
-  const longPressRef = useRef<{ nodeId: string; startX: number; startY: number; timer: number } | null>(null);
-  // 右键手势窗口内屏蔽浏览器原生右键菜单；手势结束约 350ms 后恢复。
-  const contextGuardRef = useRef(false);
-  const contextGuardTimerRef = useRef<number | null>(null);
+  const [addMenu, setAddMenu] = useState<AddMenuState | null>(null);
+  const addMenuRef = useRef<AddMenuState | null>(null);
 
-  const armContextGuard = useCallback(() => {
-    contextGuardRef.current = true;
-    if (contextGuardTimerRef.current !== null) {
-      window.clearTimeout(contextGuardTimerRef.current);
-      contextGuardTimerRef.current = null;
-    }
+  const updateAddMenu = useCallback((next: AddMenuState | null) => {
+    addMenuRef.current = next;
+    setAddMenu(next);
   }, []);
 
-  const releaseContextGuardSoon = useCallback(() => {
-    if (contextGuardTimerRef.current !== null) window.clearTimeout(contextGuardTimerRef.current);
-    contextGuardTimerRef.current = window.setTimeout(() => {
-      contextGuardRef.current = false;
-      contextGuardTimerRef.current = null;
-    }, CONTEXT_GUARD_AFTER_GESTURE_MS);
-  }, []);
+  const closeAddMenu = useCallback(() => {
+    if (!addMenuRef.current) return;
+    updateAddMenu(null);
+  }, [updateAddMenu]);
 
-  useEffect(() => {
-    const onContextMenuCapture = (event: MouseEvent) => {
-      if (!contextGuardRef.current) return;
-      event.preventDefault();
-      event.stopPropagation();
-    };
-    window.addEventListener('contextmenu', onContextMenuCapture, true);
-    return () => {
-      window.removeEventListener('contextmenu', onContextMenuCapture, true);
-      if (contextGuardTimerRef.current !== null) window.clearTimeout(contextGuardTimerRef.current);
-      contextGuardTimerRef.current = null;
-      contextGuardRef.current = false;
-    };
-  }, []);
-
-  const updateRingMenu = useCallback((next: RingMenuState | null) => {
-    ringMenuRef.current = next;
-    setRingMenu(next);
-  }, []);
-
-  const updateNodeMenu = useCallback((next: NodeContextMenuState | null) => {
-    nodeMenuRef.current = next;
-    setNodeMenu(next);
-  }, []);
-
-  const closeRingMenu = useCallback(() => {
-    if (!ringMenuRef.current) return;
-    updateRingMenu(null);
-  }, [updateRingMenu]);
-
-  const closeNodeMenu = useCallback(() => {
-    if (!nodeMenuRef.current) return;
-    updateNodeMenu(null);
-  }, [updateNodeMenu]);
-
-  const setRingGroup = useCallback(
-    (groupKey: string | null, hoveredKind: FlowNodeKind | null = null) => {
-      const current = ringMenuRef.current;
-      if (!current) return;
-      if (current.groupKey === groupKey && current.hoveredKind === hoveredKind) return;
-      updateRingMenu({ ...current, groupKey, hoveredKind });
+  const setAddGroup = useCallback(
+    (groupKey: string) => {
+      const current = addMenuRef.current;
+      if (!current || current.groupKey === groupKey) return;
+      updateAddMenu({ ...current, groupKey });
     },
-    [updateRingMenu],
+    [updateAddMenu],
   );
 
-  const createFromRing = useCallback(
-    (menu: RingMenuState, kind: FlowNodeKind, clientX: number, clientY: number) => {
-      const point = screenToFlowPosition({ x: clientX, y: clientY });
-      const node = createNode(kind, { x: point.x - 60, y: point.y - 60 });
+  const resetAddGroup = useCallback(() => {
+    const current = addMenuRef.current;
+    if (!current || !current.groupKey) return;
+    updateAddMenu({ ...current, groupKey: null });
+  }, [updateAddMenu]);
+
+  /** 从右键菜单创建算子：放在源节点右侧并自动连线。 */
+  const createFromAddMenu = useCallback(
+    (menu: AddMenuState, kind: FlowNodeKind) => {
+      const source = nodesRef.current.find((node) => node.id === menu.sourceId);
+      const base = source?.position ?? { x: 80, y: 80 };
+      // 在源节点附近找空位：优先右侧，其次上下错开，避免压住源节点或已有算子。
+      const span = 112;
+      const offsets: Array<[number, number]> = [
+        [188, 0],
+        [188, 140],
+        [188, -140],
+        [0, 150],
+        [0, -150],
+        [188, 280],
+        [376, 0],
+        [376, 140],
+        [376, -140],
+        [188, -280],
+      ];
+      const occupied = (pos: { x: number; y: number }) =>
+        nodesRef.current.some(
+          (node) =>
+            Math.abs(node.position.x - pos.x) < span && Math.abs(node.position.y - pos.y) < span,
+        );
+      const spot =
+        offsets
+          .map(([dx, dy]) => ({ x: base.x + dx, y: base.y + dy }))
+          .find((pos) => !occupied(pos)) ?? { x: base.x + 376, y: base.y + 280 };
+      const node = createNode(kind, spot);
       addNode(node);
       connect({ source: menu.sourceId, target: node.id, sourceHandle: 'out', targetHandle: 'in-0' });
+      updateAddMenu(null);
       message.success(`已添加 ${NODE_META[kind].label} 节点并自动连线`);
     },
-    [screenToFlowPosition, addNode, connect, message],
+    [addNode, connect, message, updateAddMenu],
   );
-
-  const handleStageMouseDown = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (event.button !== 2) return;
-    const target = event.target as HTMLElement | null;
-    const nodeEl = target?.closest('.react-flow__node') as HTMLElement | null;
-    const nodeId = nodeEl?.getAttribute('data-id');
-    if (!nodeId) return;
-    armContextGuard();
-    closeNodeMenu();
-    const rect = wrapperRef.current?.getBoundingClientRect();
-    const x = event.clientX - (rect?.left || 0);
-    const y = event.clientY - (rect?.top || 0);
-    const timer = window.setTimeout(() => {
-      longPressRef.current = null;
-      closeNodeMenu();
-      updateRingMenu({ sourceId: nodeId, x, y, groupKey: null, hoveredKind: null });
-    }, RING_LONG_PRESS_MS);
-    longPressRef.current = {
-      nodeId,
-      startX: event.clientX,
-      startY: event.clientY,
-      timer,
-    };
-  };
 
   const clearHelperLines = useCallback(() => {
     if (helperLinesRef.current.horizontal !== undefined || helperLinesRef.current.vertical !== undefined) {
@@ -320,77 +298,16 @@ function CanvasInner({ flowId, nodes, edges, fitSignal = 0 }: Props) {
     return () => window.clearTimeout(timer);
   }, [fitSignal, fitView]);
 
-  // 右键长按计时：移动超过阈值取消；菜单打开后由鼠标释放位置决定算子。
+  // 添加菜单：ESC、点击菜单外区域关闭；菜单内点击不穿透画布。
   useEffect(() => {
-    const onMouseMove = (event: MouseEvent) => {
-      const press = longPressRef.current;
-      if (!press || ringMenuRef.current) return;
-      if (
-        Math.hypot(event.clientX - press.startX, event.clientY - press.startY) >
-        RING_MOVE_TOLERANCE
-      ) {
-        window.clearTimeout(press.timer);
-        longPressRef.current = null;
-      }
-    };
-    const onMouseUp = (event: MouseEvent) => {
-      if (event.button === 2) releaseContextGuardSoon();
-      const press = longPressRef.current;
-      if (press) {
-        window.clearTimeout(press.timer);
-        longPressRef.current = null;
-      }
-      const menu = ringMenuRef.current;
-      if (menu) {
-        const el = document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null;
-        const opEl = el?.closest('[data-ring-kind]') as HTMLElement | null;
-        const kind = opEl?.getAttribute('data-ring-kind') as FlowNodeKind | null;
-        updateRingMenu(null);
-        if (kind) createFromRing(menu, kind, event.clientX, event.clientY);
-        return;
-      }
-      // 短按右键（未达长按时长、位移小于阈值）：在鼠标位置打开节点菜单。
-      if (press && !nodeMenuRef.current) {
-        if (!nodesRef.current.some((node) => node.id === press.nodeId)) return;
-        const rect = wrapperRef.current?.getBoundingClientRect();
-        const x = event.clientX - (rect?.left || 0);
-        const y = event.clientY - (rect?.top || 0);
-        const maxX = Math.max(8, (rect?.width || 800) - 176);
-        const maxY = Math.max(8, (rect?.height || 600) - 96);
-        updateNodeMenu({
-          nodeId: press.nodeId,
-          x: Math.min(Math.max(8, x), maxX),
-          y: Math.min(Math.max(8, y), maxY),
-        });
-      }
-    };
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
-    return () => {
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
-    };
-  }, [createFromRing, updateRingMenu, updateNodeMenu, releaseContextGuardSoon]);
-
-  useEffect(() => {
-    if (!ringMenu) return;
+    if (!addMenu) return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') closeRingMenu();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [ringMenu, closeRingMenu]);
-
-  // 右键菜单：ESC、点击菜单外区域关闭；菜单内点击不触发画布逻辑。
-  useEffect(() => {
-    if (!nodeMenu) return undefined;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') closeNodeMenu();
+      if (event.key === 'Escape') closeAddMenu();
     };
     const onMouseDown = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null;
-      if (target?.closest('.node-context-menu')) return;
-      closeNodeMenu();
+      if (target?.closest('.node-add-radial')) return;
+      closeAddMenu();
     };
     window.addEventListener('keydown', onKeyDown);
     document.addEventListener('mousedown', onMouseDown, true);
@@ -398,7 +315,7 @@ function CanvasInner({ flowId, nodes, edges, fitSignal = 0 }: Props) {
       window.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('mousedown', onMouseDown, true);
     };
-  }, [nodeMenu, closeNodeMenu]);
+  }, [addMenu, closeAddMenu]);
 
   const handleNodesChange = useCallback(
     (changes: NodeChange<FlowNode>[]) => {
@@ -650,48 +567,12 @@ function CanvasInner({ flowId, nodes, edges, fitSignal = 0 }: Props) {
     }
   };
 
-  const copyNode = (nodeId: string) => {
-    const source = nodesRef.current.find((node) => node.id === nodeId);
-    closeNodeMenu();
-    if (!source) return;
-    const kind = source.data.kind;
-    const config = JSON.parse(JSON.stringify(source.data.config ?? {})) as FlowNode['data']['config'];
-    const clone = {
-      id: newNodeId(kind),
-      type: source.type || kind,
-      position: { x: source.position.x + 36, y: source.position.y + 36 },
-      data: {
-        label: source.data.label,
-        kind,
-        color: source.data.color,
-        config,
-      },
-    } as FlowNode;
-    addNode(clone);
-    message.success(`已复制节点「${source.data.label}」`);
-  };
-
-  const deleteNode = (nodeId: string) => {
-    const node = nodesRef.current.find((item) => item.id === nodeId);
-    closeNodeMenu();
-    if (!node) return;
-    modal.confirm({
-      title: `删除节点「${node.data.label}」？`,
-      content: '其配置与相连的线将一并删除。',
-      okText: '删除',
-      okButtonProps: { danger: true },
-      cancelText: '取消',
-      onOk: () => {
-        removeNodes([nodeId]);
-        message.success('节点已删除');
-      },
-    });
-  };
-
-  const ringGroup = ringMenu?.groupKey
-    ? NODE_GROUPS.find((group) => group.key === ringMenu.groupKey) || null
+  const addGroup = addMenu?.groupKey
+    ? NODE_GROUPS.find((group) => group.key === addMenu.groupKey) || null
     : null;
-  const ringGroupIndex = ringGroup ? NODE_GROUPS.findIndex((group) => group.key === ringGroup.key) : -1;
+  const addGroupCategory = addGroup
+    ? CATEGORY_META[addGroup.key as CategoryKey]
+    : null;
 
   return (
     <div className="canvas-shell">
@@ -699,14 +580,29 @@ function CanvasInner({ flowId, nodes, edges, fitSignal = 0 }: Props) {
       <div
         ref={wrapperRef}
         className="canvas-stage"
-        onMouseDown={handleStageMouseDown}
         onContextMenu={(event) => {
-          // 只拦截节点上的原生菜单；画布空白与其他区域保持浏览器默认行为。
+          // 右键单击节点立即打开添加菜单；画布空白保持浏览器默认行为。
           const target = event.target as HTMLElement | null;
-          if (!target?.closest('.react-flow__node')) return;
+          const nodeEl = target?.closest('.react-flow__node') as HTMLElement | null;
+          if (!nodeEl) return;
           event.preventDefault();
           event.stopPropagation();
-          if (ringMenuRef.current) closeRingMenu();
+          const nodeId = nodeEl.getAttribute('data-id');
+          if (!nodeId || !nodesRef.current.some((node) => node.id === nodeId)) return;
+          const rect = wrapperRef.current?.getBoundingClientRect();
+          // 菜单位置固定以节点 DOM 矩形中心为圆心，与鼠标在节点内的落点无关。
+          const nodeRect = nodeEl.getBoundingClientRect();
+          const centerX = nodeRect.left + nodeRect.width / 2 - (rect?.left || 0);
+          const centerY = nodeRect.top + nodeRect.height / 2 - (rect?.top || 0);
+          // 仅贴近画布边缘时整体平移，保证菜单完整可见；正常位置严格居中于节点。
+          const maxX = Math.max(8, (rect?.width || 800) - RADIAL_SIZE - 8);
+          const maxY = Math.max(8, (rect?.height || 600) - RADIAL_SIZE - 8);
+          updateAddMenu({
+            sourceId: nodeId,
+            x: Math.min(Math.max(8, centerX - RADIAL_SIZE / 2), maxX),
+            y: Math.min(Math.max(8, centerY - RADIAL_SIZE / 2), maxY),
+            groupKey: null,
+          });
         }}
         onDragOver={(e) => {
         e.preventDefault();
@@ -745,17 +641,39 @@ function CanvasInner({ flowId, nodes, edges, fitSignal = 0 }: Props) {
           if (!check.ok && check.reason) message.error(check.reason);
         }}
         onNodeClick={(_e, node) => {
-          closeNodeMenu();
+          closeAddMenu();
           requestSelect(node.id);
         }}
+        onNodeDoubleClick={(event, node) => {
+          // Handle、执行角标、导出按钮、行数标签上的双击不触发预览。
+          const target = event.target as HTMLElement | null;
+          if (target?.closest(PREVIEW_IGNORE_SELECTOR)) return;
+          closeAddMenu();
+          requestSelect(node.id);
+          const kind = node.data.kind;
+          if (kind === 'sink') {
+            message.info('Sink 节点无数据预览');
+            return;
+          }
+          if (kind === 'llm') {
+            // 大模型预览会真实调用模型，先确认再发起。
+            modal.confirm({
+              title: '预览大模型节点数据？',
+              content: `「${node.data.label}」的预览会真实调用模型，可能产生费用，是否继续？`,
+              okText: '继续预览',
+              cancelText: '取消',
+              onOk: () => requestPreview(node.id),
+            });
+            return;
+          }
+          requestPreview(node.id);
+        }}
         onPaneClick={() => {
-          closeRingMenu();
-          closeNodeMenu();
+          closeAddMenu();
           requestSelect(null);
         }}
         onMoveStart={() => {
-          closeRingMenu();
-          closeNodeMenu();
+          closeAddMenu();
         }}
         onMoveEnd={(_e, vp) => setViewport(vp)}
         defaultViewport={viewport}
@@ -783,7 +701,7 @@ function CanvasInner({ flowId, nodes, edges, fitSignal = 0 }: Props) {
             pannable
             zoomable
             nodeStrokeWidth={2}
-            nodeColor={(n) => NODE_META[(n.data as { kind: FlowNodeKind }).kind]?.tint || '#94A3B8'}
+            nodeColor={(n) => nodeAccent((n.data as { kind: FlowNodeKind }).kind) || '#94A3B8'}
             maskColor="rgba(15, 18, 32, 0.55)"
             style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 10, width: 168, height: 112 }}
           />
@@ -791,100 +709,115 @@ function CanvasInner({ flowId, nodes, edges, fitSignal = 0 }: Props) {
       </ReactFlow>
       </ExportActionProvider>
 
-      {ringMenu ? (
+      {addMenu ? (
         <div
-          className="radial-menu"
-          style={{ left: ringMenu.x, top: ringMenu.y }}
-          onContextMenu={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-          }}
-        >
-          <div className="radial-menu-dot" />
-          {NODE_GROUPS.map((group, index) => {
-            const angle = RING_GROUP_ANGLES[index] ?? index * 90 - 90;
-            const rad = (angle * Math.PI) / 180;
-            const active = ringMenu.groupKey === group.key;
-            return (
-              <button
-                key={group.key}
-                type="button"
-                className={`radial-category${active ? ' is-active' : ''}`}
-                style={{
-                  transform: `translate(-50%, -50%) translate(${Math.cos(rad) * RING_RADIUS}px, ${
-                    Math.sin(rad) * RING_RADIUS
-                  }px)`,
-                }}
-                onMouseEnter={() => setRingGroup(group.key)}
-              >
-                {group.label}
-              </button>
-            );
-          })}
-          {ringGroup && ringGroupIndex >= 0
-            ? (() => {
-                const base = RING_GROUP_ANGLES[ringGroupIndex] ?? 0;
-                const count = ringGroup.kinds.length;
-                const step = count <= 1 ? 0 : Math.min(30, 190 / (count - 1));
-                const start = base - (step * (count - 1)) / 2;
-                return ringGroup.kinds.map((kind, index) => {
-                  const angle = start + step * index;
-                  const rad = (angle * Math.PI) / 180;
-                  const hovered = ringMenu.hoveredKind === kind;
-                  return (
-                    <button
-                      key={kind}
-                      type="button"
-                      data-ring-kind={kind}
-                      className={`radial-op${hovered ? ' is-hover' : ''}`}
-                      style={{
-                        transform: `translate(-50%, -50%) translate(${
-                          Math.cos(rad) * RING_OUTER_RADIUS
-                        }px, ${Math.sin(rad) * RING_OUTER_RADIUS}px)`,
-                        ['--radial-accent' as string]: NODE_META[kind].tint,
-                      }}
-                      onMouseEnter={() => setRingGroup(ringGroup.key, kind)}
-                    >
-                      <span className="radial-op-icon">{NODE_META[kind].icon}</span>
-                      <span className="radial-op-label">{NODE_META[kind].label}</span>
-                    </button>
-                  );
-                });
-              })()
-            : null}
-        </div>
-      ) : null}
-
-      {nodeMenu ? (
-        <div
-          className="node-context-menu"
-          style={{ left: nodeMenu.x, top: nodeMenu.y }}
+          className="node-add-radial"
+          style={{ left: addMenu.x, top: addMenu.y, width: RADIAL_SIZE, height: RADIAL_SIZE }}
           role="menu"
+          aria-label="添加算子"
           onMouseDown={(event) => event.stopPropagation()}
+          onClick={(event) => event.stopPropagation()}
           onContextMenu={(event) => {
             event.preventDefault();
             event.stopPropagation();
           }}
         >
-          <button
-            type="button"
-            className="node-context-item"
-            role="menuitem"
-            onClick={() => copyNode(nodeMenu.nodeId)}
-          >
-            <CopyOutlined />
-            <span>复制节点</span>
-          </button>
-          <div className="node-context-divider" />
-          <button
-            type="button"
-            className="node-context-item is-danger"
-            role="menuitem"
-            onClick={() => deleteNode(nodeMenu.nodeId)}
-          >
-            <DeleteOutlined />
-            <span>删除节点</span>
-          </button>
+          {addGroup ? (
+            <>
+              <svg
+                className="node-add-radial-ring"
+                width={RADIAL_SIZE}
+                height={RADIAL_SIZE}
+                viewBox={`0 0 ${RADIAL_SIZE} ${RADIAL_SIZE}`}
+                aria-hidden="true"
+              >
+                <circle
+                  className="radial-expand-band"
+                  cx={RADIAL_CENTER}
+                  cy={RADIAL_CENTER}
+                  r={RADIAL_RING_R}
+                />
+                <circle
+                  className="radial-expand-outline"
+                  cx={RADIAL_CENTER}
+                  cy={RADIAL_CENTER}
+                  r={RADIAL_RING_R}
+                />
+              </svg>
+              {addGroup.kinds.map((kind, index) => {
+                const angle = -90 + (360 / addGroup.kinds.length) * index;
+                const point = polarPoint(RADIAL_RING_R, angle);
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    className={`radial-op node-cat--${addGroup.key}`}
+                    style={{
+                      left: point.x - RADIAL_OP_D / 2,
+                      top: point.y - RADIAL_OP_D / 2,
+                    }}
+                    title={NODE_META[kind].desc}
+                    onClick={() => createFromAddMenu(addMenu, kind)}
+                  >
+                    <span className="radial-op-icon">{NODE_META[kind].icon}</span>
+                    <span className="radial-op-label">{NODE_META[kind].label}</span>
+                  </button>
+                );
+              })}
+            </>
+          ) : (
+            RADIAL_CATEGORIES.map(({ key, center }) => {
+              const group = NODE_GROUPS.find((item) => item.key === key);
+              const category = CATEGORY_META[key];
+              if (!group) return null;
+              const point = polarPoint(RADIAL_RING_R, center);
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  className={`radial-category node-cat--${key}`}
+                  style={{
+                    left: point.x - RADIAL_CATEGORY_D / 2,
+                    top: point.y - RADIAL_CATEGORY_D / 2,
+                  }}
+                  onClick={() => setAddGroup(key)}
+                  aria-label={`打开${group.label}`}
+                >
+                  <span className="radial-category-icon">{category.icon}</span>
+                  <span className="radial-category-label">{group.label}</span>
+                </button>
+              );
+            })
+          )}
+
+          {addGroup && addGroupCategory ? (
+            <div
+              className={`radial-hub radial-hub--category node-cat--${addGroup.key}`}
+              style={{
+                left: RADIAL_CENTER - RADIAL_HUB_SIZE / 2,
+                top: RADIAL_CENTER - RADIAL_HUB_SIZE / 2,
+                width: RADIAL_HUB_SIZE,
+                height: RADIAL_HUB_SIZE,
+              }}
+            >
+              <span className="radial-hub-icon" aria-hidden="true">
+                {addGroupCategory.icon}
+              </span>
+              <span className="radial-hub-name">{addGroup.label}</span>
+              <button
+                type="button"
+                className="radial-back-glass"
+                style={{ width: RADIAL_BACK_SIZE, height: RADIAL_BACK_SIZE }}
+                onClick={resetAddGroup}
+                aria-label="返回"
+              >
+                <span className="radial-back-arrow" aria-hidden="true">
+                  ←
+                </span>
+                <span className="radial-back-text">返回</span>
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
 

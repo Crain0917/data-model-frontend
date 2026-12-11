@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import {
+  ApartmentOutlined,
   DatabaseOutlined,
   FilterOutlined,
   FunctionOutlined,
@@ -205,6 +206,69 @@ export const NODE_META: Record<FlowNodeKind, NodeMeta> = {
     icon: <ExportOutlined />,
   },
 };
+
+/**
+ * 四类算子配色（需求-2026-12-10 §4）。
+ * 以现有算子色为基准：字段处理=过滤橙、关联聚合=Group By 绿、
+ * 行列转换=值映射金、数据输出=大模型紫；source 保持蓝色。
+ * 具体浅/深色底与边框在 global.css 的 .node-cat--* 中派生。
+ */
+export type CategoryKey = 'source' | 'aggregate' | 'pivot' | 'field' | 'output';
+
+export interface CategoryMeta {
+  key: CategoryKey;
+  label: string;
+  accent: string;
+  deep: string;
+  /** 浅色底：用于节点填充、类别圆和配置面板图标底。 */
+  soft: string;
+  icon: ReactNode;
+}
+
+export const CATEGORY_META: Record<CategoryKey, CategoryMeta> = {
+  source: { key: 'source', label: '数据源', accent: '#2563EB', deep: '#1D4ED8', soft: '#E8F0FE', icon: <DatabaseOutlined /> },
+  aggregate: { key: 'aggregate', label: '关联聚合', accent: '#16A34A', deep: '#15803D', soft: '#E6F7EE', icon: <ApartmentOutlined /> },
+  pivot: { key: 'pivot', label: '行列转换', accent: '#A16207', deep: '#854D0E', soft: '#F8F1D9', icon: <RetweetOutlined /> },
+  /** 字段处理标识色按用户指定改为 #E8F0FE（浅蓝）；该色过浅，文字/图标/描边统一用深蓝保证可读。 */
+  field: { key: 'field', label: '字段处理', accent: '#E8F0FE', deep: '#1E3A8A', soft: '#E8F0FE', icon: <FilterOutlined /> },
+  output: { key: 'output', label: '数据输出', accent: '#9333EA', deep: '#7E22CE', soft: '#F3EAFD', icon: <ExportOutlined /> },
+};
+
+const NODE_CATEGORY: Record<FlowNodeKind, CategoryKey> = {
+  source: 'source',
+  join: 'aggregate',
+  union: 'aggregate',
+  groupBy: 'aggregate',
+  columnsToRows: 'pivot',
+  rowsToColumns: 'pivot',
+  splitFields: 'pivot',
+  splitFieldsToRows: 'pivot',
+  filter: 'field',
+  convert: 'field',
+  calculator: 'field',
+  formula: 'field',
+  replaceNull: 'field',
+  replaceInString: 'field',
+  valueMapper: 'field',
+  uniqueRows: 'field',
+  sortRows: 'field',
+  llm: 'field',
+  sink: 'output',
+};
+
+export function nodeCategory(kind: FlowNodeKind): CategoryKey {
+  return NODE_CATEGORY[kind] || 'field';
+}
+
+/** 画布、左侧节点库、右键菜单、MiniMap 统一按 kind 推导类别色，旧流程无需迁移。 */
+export function nodeAccent(kind: FlowNodeKind): string {
+  return CATEGORY_META[nodeCategory(kind)].accent;
+}
+
+/** 圆形节点根节点上的类别类名，用于取 CSS 变量。 */
+export function nodeCategoryClass(kind: FlowNodeKind): string {
+  return `node-cat--${nodeCategory(kind)}`;
+}
 
 export interface PaletteGroup {
   key: string;

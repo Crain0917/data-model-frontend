@@ -11,7 +11,7 @@ export default function SourceNode({ id, data, selected }: NodeProps<FlowNode>) 
   const [rowsOpen, setRowsOpen] = useState(false);
   return (
     <div className={`flow-node${selected ? ' is-selected' : ''}`}>
-      <div className={`source-node${selected ? ' selected' : ''}`} style={{ background: data.color }}>
+      <div className={`source-node node-cat--source${selected ? ' selected' : ''}`}>
         <div className="node-icon">
           <DatabaseOutlined />
         </div>

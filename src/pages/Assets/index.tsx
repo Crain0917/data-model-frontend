@@ -4,6 +4,7 @@ import {
   App,
   Button,
   Dropdown,
+  Empty,
   Input,
   Modal,
   Skeleton,
@@ -30,19 +31,21 @@ import {
   PlusOutlined,
   ProfileOutlined,
   ReloadOutlined,
+  SearchOutlined,
   TableOutlined,
 } from '@ant-design/icons';
 import {
   createAssetCatalog,
   deleteAssetCatalog,
   deleteAssetTable,
+  getAssetTree,
   importAssetTable,
   listAssetCatalogs,
   listAssetTables,
   updateAssetCatalog,
   updateAssetTable,
 } from '../../api/asset';
-import type { AssetCatalog, AssetTableSummary } from '../../api/asset';
+import type { AssetCatalog, AssetTableSummary, AssetTreeNode } from '../../api/asset';
 import { listDataSources, USE_MOCK } from '../../api/datasource';
 import type { DataSource } from '../../types';
 import DataSourceTree from '../../components/DataSourceTree';
@@ -107,6 +110,39 @@ function descendantCatalogIds(list: AssetCatalog[], id: string): string[] {
   return ids;
 }
 
+interface AssetSearchHit {
+  table: AssetTableSummary;
+  catalogId: string;
+  /** 从根目录到命中表所属目录的名称链。 */
+  path: string[];
+  /** 同一路径的目录 ID，用于点击结果后展开树。 */
+  pathIds: string[];
+}
+
+/** 纯前端跨目录搜索：只匹配表展示名 / 源表名，目录名不参与匹配。 */
+function searchAssetTree(
+  nodes: AssetTreeNode[],
+  query: string,
+  parentPath: string[] = [],
+  parentIds: string[] = [],
+): AssetSearchHit[] {
+  const hits: AssetSearchHit[] = [];
+  nodes.forEach((node) => {
+    const path = [...parentPath, node.name];
+    const pathIds = [...parentIds, node.id];
+    (node.tables || []).forEach((table) => {
+      if (
+        table.displayName.toLowerCase().includes(query) ||
+        table.sourceTable.toLowerCase().includes(query)
+      ) {
+        hits.push({ table, catalogId: node.id, path, pathIds });
+      }
+    });
+    hits.push(...searchAssetTree(node.children || [], query, path, pathIds));
+  });
+  return hits;
+}
+
 export default function AssetsPage() {
   const { message, modal } = App.useApp();
   const [catalogs, setCatalogs] = useState<AssetCatalog[]>([]);
@@ -134,6 +170,15 @@ export default function AssetsPage() {
   const [dropCatalogId, setDropCatalogId] = useState<string | null>(null);
   const [tableDragOver, setTableDragOver] = useState(false);
   const [importing, setImporting] = useState(false);
+
+  // 资产目录搜索：跨目录按表名 / 中文展示名过滤，只读。
+  const [assetSearch, setAssetSearch] = useState('');
+  const [assetSearchQuery, setAssetSearchQuery] = useState('');
+  const [assetTree, setAssetTree] = useState<AssetTreeNode[] | null>(null);
+  const [assetTreeLoading, setAssetTreeLoading] = useState(false);
+  const [assetTreeError, setAssetTreeError] = useState<string | null>(null);
+  // 右侧数据源面板搜索，交给 DataSourceTree 只按已加载表名过滤。
+  const [sourceSearch, setSourceSearch] = useState('');
 
   // 表格区域高度：用于把横向滚动条固定在表格容器底部，表体内部纵向滚动。
   const tableBodyRef = useRef<HTMLDivElement>(null);
@@ -200,6 +245,48 @@ export default function AssetsPage() {
     }
   }, []);
 
+  const invalidateAssetTree = useCallback(() => setAssetTree(null), []);
+
+  const loadAssetTree = useCallback(async () => {
+    setAssetTreeLoading(true);
+    setAssetTreeError(null);
+    try {
+      setAssetTree(await getAssetTree());
+    } catch (e) {
+      // 失败时置空数组，避免搜索请求循环重试；用户可点重试。
+      setAssetTree([]);
+      setAssetTreeError((e as Error).message || '资产搜索数据加载失败');
+    } finally {
+      setAssetTreeLoading(false);
+    }
+  }, []);
+
+  // 轻量防抖：只过滤已加载树，点击结果不触发导入或修改。
+  useEffect(() => {
+    const timer = window.setTimeout(() => setAssetSearchQuery(assetSearch.trim()), 180);
+    return () => window.clearTimeout(timer);
+  }, [assetSearch]);
+
+  useEffect(() => {
+    if (!assetSearchQuery || assetTree !== null) return;
+    void loadAssetTree();
+  }, [assetSearchQuery, assetTree, loadAssetTree]);
+
+  const assetSearchHits = useMemo(() => {
+    if (!assetSearchQuery || !assetTree) return [];
+    return searchAssetTree(assetTree, assetSearchQuery.toLowerCase());
+  }, [assetTree, assetSearchQuery]);
+
+  const focusAssetHit = (hit: AssetSearchHit) => {
+    setSelectedCatalogId(hit.catalogId);
+    setExpandedKeys((prev) =>
+      Array.from(new Set([...prev, ...hit.pathIds.map((id) => `cat:${id}`)])),
+    );
+    setDrawerTableId(hit.table.id);
+    setAssetSearch('');
+    setAssetSearchQuery('');
+  };
+
   useEffect(() => {
     void loadCatalogs();
     void loadDataSources();
@@ -220,6 +307,7 @@ export default function AssetsPage() {
       try {
         await importAssetTable(catalogId, payload.dataSourceId, payload.tableName);
         message.success(`已导入「${payload.tableName}」`);
+        invalidateAssetTree();
         const list = await listAssetCatalogs();
         setCatalogs(list);
         setExpandedKeys((prev) => Array.from(new Set([...prev, `cat:${catalogId}`])));
@@ -236,7 +324,7 @@ export default function AssetsPage() {
         setTableDragOver(false);
       }
     },
-    [importing, loadTables, message, selectedCatalogId],
+    [importing, invalidateAssetTree, loadTables, message, selectedCatalogId],
   );
 
   const onCatalogDragOver = (event: DragEvent<HTMLElement>, catalogId: string) => {
@@ -359,6 +447,7 @@ export default function AssetsPage() {
         try {
           await deleteAssetCatalog(catalog.id);
           message.success('目录已删除');
+          invalidateAssetTree();
           const list = await listAssetCatalogs();
           setCatalogs(list);
           const next = list.find((c) => !ids.includes(c.id));
@@ -393,6 +482,7 @@ export default function AssetsPage() {
       if (catalogModal.mode === 'create') {
         const created = await createAssetCatalog(name, catalogModal.parentId);
         message.success('目录已创建');
+        invalidateAssetTree();
         const list = await listAssetCatalogs();
         setCatalogs(list);
         setSelectedCatalogId(created.id);
@@ -402,6 +492,7 @@ export default function AssetsPage() {
       } else {
         await updateAssetCatalog(catalogModal.catalog.id, name);
         message.success('目录已重命名');
+        invalidateAssetTree();
         const list = await listAssetCatalogs();
         setCatalogs(list);
       }
@@ -424,6 +515,7 @@ export default function AssetsPage() {
     try {
       await updateAssetTable(renameTarget.id, { displayName: name });
       message.success('展示名称已更新，源表名保持不变');
+      invalidateAssetTree();
       setRenameTarget(null);
       if (selectedCatalogId) await loadTables(selectedCatalogId);
       const list = await listAssetCatalogs();
@@ -446,6 +538,7 @@ export default function AssetsPage() {
         try {
           await deleteAssetTable(table.id);
           message.success('资产表已删除');
+          invalidateAssetTree();
           if (selectedCatalogId) await loadTables(selectedCatalogId);
           const list = await listAssetCatalogs();
           setCatalogs(list);
@@ -564,6 +657,7 @@ export default function AssetsPage() {
             onClick={() => {
               void loadCatalogs(selectedCatalogId || undefined);
               void loadDataSources();
+              invalidateAssetTree();
               if (selectedCatalogId) void loadTables(selectedCatalogId);
             }}
           >
@@ -591,8 +685,59 @@ export default function AssetsPage() {
               />
             </Tooltip>
           </div>
+          <div className="assets-catalog-search">
+            <Input
+              allowClear
+              size="small"
+              prefix={<SearchOutlined />}
+              placeholder="搜索表名或中文名称"
+              value={assetSearch}
+              onChange={(event) => setAssetSearch(event.target.value)}
+            />
+          </div>
           <div className="assets-panel-body assets-catalog-body">
-            {catalogsLoading && !catalogs.length ? (
+            {assetSearchQuery ? (
+              assetTreeLoading || assetTree === null ? (
+                <Skeleton active paragraph={{ rows: 5 }} title={false} />
+              ) : assetTreeError ? (
+                <Alert
+                  type="error"
+                  showIcon
+                  message="资产搜索失败"
+                  description={assetTreeError}
+                  action={
+                    <Button size="small" onClick={() => setAssetTree(null)}>
+                      重试
+                    </Button>
+                  }
+                />
+              ) : assetSearchHits.length ? (
+                <div className="asset-search-results">
+                  <div className="asset-search-count">找到 {assetSearchHits.length} 张表</div>
+                  {assetSearchHits.map((hit) => (
+                    <button
+                      key={hit.table.id}
+                      type="button"
+                      className="asset-search-hit"
+                      title={`${hit.table.displayName}（源表 ${hit.table.sourceTable}）`}
+                      onClick={() => focusAssetHit(hit)}
+                    >
+                      <TableOutlined className="asset-search-hit-icon" />
+                      <span className="asset-search-hit-main">
+                        <span className="asset-search-hit-name">{hit.table.displayName}</span>
+                        <span className="asset-search-hit-src mono">{hit.table.sourceTable}</span>
+                      </span>
+                      <span className="asset-search-hit-path">{hit.path.join(' / ')}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description={<span className="soft-label">未找到匹配的表</span>}
+                />
+              )
+            ) : catalogsLoading && !catalogs.length ? (
               <Skeleton active paragraph={{ rows: 6 }} title={false} />
             ) : catalogsError ? (
               <Alert
@@ -742,6 +887,16 @@ export default function AssetsPage() {
                   <Button type="text" size="small" icon={<MenuFoldOutlined />} onClick={() => setSourceCollapsed(true)} />
                 </Tooltip>
               </div>
+              <div className="assets-catalog-search">
+                <Input
+                  allowClear
+                  size="small"
+                  prefix={<SearchOutlined />}
+                  placeholder="搜索表名"
+                  value={sourceSearch}
+                  onChange={(event) => setSourceSearch(event.target.value)}
+                />
+              </div>
               <div className="assets-panel-body assets-source-body">
                 <DataSourceTree
                   dataSources={dataSources}
@@ -749,6 +904,7 @@ export default function AssetsPage() {
                   error={dataSourcesError}
                   onRetry={() => void loadDataSources()}
                   dragType="application/x-asset-source-table"
+                  search={sourceSearch}
                 />
               </div>
             </aside>

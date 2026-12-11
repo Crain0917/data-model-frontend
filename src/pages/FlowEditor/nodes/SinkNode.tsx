@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { ExportOutlined, WarningFilled } from '@ant-design/icons';
 import type { FlowNode, SinkConfig } from '../../../types';
+import { nodeCategoryClass } from '../../../utils/nodeMeta';
 import RunBadge from './RunBadge';
 import NodeRows from './NodeRows';
 
@@ -15,15 +16,13 @@ export default function SinkNode({ data, selected }: NodeProps<FlowNode>) {
     : '水位线：未设置';
   const [rowsOpen, setRowsOpen] = useState(false);
   return (
-    <div className={`flow-node${selected ? ' is-selected' : ''}`}>
-      <div className="sink-node" style={{ background: data.color }} title={target}>
-        <div className="node-icon" style={{ background: 'rgba(255,255,255,.55)', color: '#166534' }}>
+    <div className={`flow-node ${nodeCategoryClass('sink')}${selected ? ' is-selected' : ''}`}>
+      <div className="node-circle node-circle--sink" title={`${data.label}\n${target}\n${watermark}`}>
+        <div className="cat-icon">
           <ExportOutlined />
         </div>
-        <div style={{ minWidth: 0 }}>
-          <div className="s-name">{data.label}</div>
-          <div className="s-sub" title={watermark}>{target}</div>
-        </div>
+        <div className="cat-name">{data.label}</div>
+        <div className="cat-sub" title={target}>{target}</div>
       </div>
       {data.warning ? (
         <span className="node-badge" title={data.warning}>
