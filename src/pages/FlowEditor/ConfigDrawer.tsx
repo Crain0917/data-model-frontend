@@ -272,22 +272,12 @@ export default function ConfigDrawer({
       return;
     }
     if (dirty) {
-      const saveFirst = await new Promise<boolean>((resolve) => {
-        modal.confirm({
-          title: '请先保存节点配置再执行',
-          content: `「${node.data.label}」的配置有未保存修改，是否保存后执行？`,
-          okText: '保存并执行',
-          cancelText: '取消',
-          onOk: () => resolve(true),
-          onCancel: () => resolve(false),
-        });
-      });
-      if (!saveFirst) return;
+      // 有未保存修改时直接自动保存再执行，不再弹确认框；保存失败则中止执行。
       setSavingDraft(true);
       const err = await saveNodeDraft(node.id);
       setSavingDraft(false);
       if (err) {
-        message.error(err, 6);
+        message.error(`自动保存失败，已中止执行：${err}`, 6);
         return;
       }
     }
@@ -368,7 +358,7 @@ export default function ConfigDrawer({
       <span className="status-dot status-dot--idle" /> 有未保存修改
     </span>
   ) : (
-    <span className="form-hint">节点配置需手动保存</span>
+    <span className="form-hint">执行时会自动保存修改</span>
   );
 
   const footerActions = (

@@ -901,29 +901,251 @@ function literal(value: string): string {
   return `'${v.replace(/'/g, "''")}'`;
 }
 
-function rightSide(row: ConditionRow, alias: string): string {
+/** 过滤条件预览的方言上下文：dialect 用于 Oracle 时间常量包装，fields 提供源库原始类型。 */
+export interface ConditionSqlContext {
+  dialect?: string;
+  fields?: FieldDef[];
+}
+
+/** 形如 func(...) 的函数调用，允许参数内出现逗号与括号。 */
+const SQL_FUNCTION_RE = /^[A-Za-z_][\w$#]*\s*\([\s\S]*\)$/;
+/** Oracle 无参时间表达式（也允许写成 CURRENT_DATE() 形式）。 */
+const BARE_TIME_EXPR_RE =
+  /^(SYSDATE|SYSTIMESTAMP|CURRENT_DATE|CURRENT_TIMESTAMP|LOCALTIMESTAMP)\s*(?:\(\s*\))?$/i;
+
+/** 用户显式输入函数或时间表达式时原样输出，不加引号。 */
+function isRawSqlValue(value: string): boolean {
+  const v = (value || '').trim();
+  if (!v) return false;
+  return SQL_FUNCTION_RE.test(v) || BARE_TIME_EXPR_RE.test(v);
+}
+
+const DATE_LITERAL_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const DATETIME_LITERAL_RE =
+  /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/;
+
+interface TemporalLiteral {
+  date: string;
+  time: string;
+  fraction: string;
+  hasTime: boolean;
+}
+
+const DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+function validDateParts(year: string, month: string, day: string): boolean {
+  const y = Number(year);
+  const m = Number(month);
+  const d = Number(day);
+  return y >= 1 && m >= 1 && m <= 12 && d >= 1 && d <= DAYS_IN_MONTH[m - 1];
+}
+
+function validTimeParts(hour: string, minute: string, second: string): boolean {
+  return Number(hour) <= 23 && Number(minute) <= 59 && Number(second) <= 59;
+}
+
+/** 识别 yyyy-MM-dd 与 yyyy-MM-dd HH:mm[:ss[.fff]]（也接受 T 分隔）。 */
+function parseTemporalLiteral(value: string): TemporalLiteral | null {
+  const v = (value || '').trim();
+  const dateOnly = DATE_LITERAL_RE.exec(v);
+  if (dateOnly) {
+    const [, y, mo, d] = dateOnly;
+    if (!validDateParts(y, mo, d)) return null;
+    return { date: `${y}-${mo}-${d}`, time: '00:00:00', fraction: '', hasTime: false };
+  }
+  const dateTime = DATETIME_LITERAL_RE.exec(v);
+  if (!dateTime) return null;
+  const [, y, mo, d, h, mi, sec = '00', fraction = ''] = dateTime;
+  if (!validDateParts(y, mo, d) || !validTimeParts(h, mi, sec)) return null;
+  return {
+    date: `${y}-${mo}-${d}`,
+    time: `${h}:${mi}:${sec}`,
+    fraction: fraction.replace(/\D/g, ''),
+    hasTime: true,
+  };
+}
+
+function sqlString(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
+/** 只有 Oracle 需要显式转换；MySQL/Doris/DM8 会隐式转换。 */
+const TEMPORAL_OPERATORS = new Set([
+  'EQ',
+  'NE',
+  'LT',
+  'LTE',
+  'GT',
+  'GTE',
+  'BETWEEN',
+  'NOT_BETWEEN',
+  'IN',
+  'NOT_IN',
+]);
+
+function oracleTemporalKind(field: FieldDef | undefined): 'DATE' | 'TIMESTAMP' | null {
+  if (!field) return null;
+  const raw = String(field.sourceType || field.type || '').trim().toUpperCase();
+  if (raw === 'DATE') return 'DATE';
+  if (raw.startsWith('TIMESTAMP')) return 'TIMESTAMP';
+  return null;
+}
+
+function leftFieldOf(row: ConditionRow, ctx?: ConditionSqlContext): FieldDef | undefined {
+  const fields = ctx?.fields;
+  if (!fields?.length || !row.left) return undefined;
+  return (
+    fields.find((f) => f.name === row.left) ||
+    fields.find((f) => f.name.toLowerCase() === row.left.toLowerCase())
+  );
+}
+
+/**
+ * Oracle DATE/TIMESTAMP 常量按后端规则显式转换，以便命中索引。
+ * DATE 只支持秒级精度；TIMESTAMP 保留小数秒并在格式串追加 .FF。
+ */
+function oracleTemporalValue(
+  row: ConditionRow,
+  value: string,
+  ctx?: ConditionSqlContext,
+): string | null {
+  if (String(ctx?.dialect || '').trim().toUpperCase() !== 'ORACLE') return null;
+  if (!TEMPORAL_OPERATORS.has(row.op)) return null;
+  const kind = oracleTemporalKind(leftFieldOf(row, ctx));
+  if (!kind) return null;
+  const parsed = parseTemporalLiteral(value);
+  if (!parsed) return null;
+
+  if (kind === 'DATE') {
+    const text = parsed.hasTime ? `${parsed.date} ${parsed.time}` : parsed.date;
+    const pattern = parsed.hasTime ? 'YYYY-MM-DD HH24:MI:SS' : 'YYYY-MM-DD';
+    return `TO_DATE(${sqlString(text)}, '${pattern}')`;
+  }
+
+  const time = parsed.hasTime ? parsed.time : '00:00:00';
+  const fraction = parsed.fraction ? `.${parsed.fraction}` : '';
+  const text = `${parsed.date} ${time}${fraction}`;
+  const pattern = `YYYY-MM-DD HH24:MI:SS${fraction ? '.FF' : ''}`;
+  return `TO_TIMESTAMP(${sqlString(text)}, '${pattern}')`;
+}
+
+/** 常量值：函数原样、Oracle 时间值自动转换、其余按字面量。 */
+function constantExpr(row: ConditionRow, raw: string, ctx?: ConditionSqlContext): string {
+  const value = (raw || '').trim();
+  if (isRawSqlValue(value)) return value;
+  const temporal = oracleTemporalValue(row, value, ctx);
+  if (temporal) return temporal;
+  return literal(raw);
+}
+
+/** IN 列表按顶层逗号切分，引号和函数参数里的逗号不切。 */
+function splitTopLevelList(raw: string): string[] {
+  const values: string[] = [];
+  let current = '';
+  let depth = 0;
+  let quote: string | null = null;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (quote) {
+      current += ch;
+      if (ch === quote) {
+        if (raw[i + 1] === quote) {
+          current += raw[i + 1];
+          i += 1;
+        } else {
+          quote = null;
+        }
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === '(') {
+      depth += 1;
+      current += ch;
+      continue;
+    }
+    if (ch === ')') {
+      depth = Math.max(0, depth - 1);
+      current += ch;
+      continue;
+    }
+    if (ch === ',' && depth === 0) {
+      values.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  values.push(current.trim());
+  return values;
+}
+
+/**
+ * IN/NOT_IN 的顶层值若整体被一对匹配的单引号包裹，先剥掉这一对引号，
+ * 再交给 constantExpr（函数原样 → Oracle 时间转换 → 字面量），与后端 inValues 一致。
+ * 内部成对的 '' 保留，交给 literal 统一转义。
+ */
+function unwrapOuterSingleQuotes(value: string): string {
+  const v = (value || '').trim();
+  if (v.length < 2 || v[0] !== "'" || v[v.length - 1] !== "'") return v;
+  let inSingle = false;
+  for (let i = 0; i < v.length; i += 1) {
+    if (v[i] !== "'") continue;
+    if (inSingle && v[i + 1] === "'") {
+      i += 1;
+      continue;
+    }
+    inSingle = !inSingle;
+    // 首个闭合引号不在末尾：不是整体包裹（如 'a' || 'b'），保持原样。
+    if (!inSingle && i !== v.length - 1) return v;
+  }
+  if (inSingle) return v;
+  return v.slice(1, -1).trim();
+}
+
+function rightSide(row: ConditionRow, alias: string, ctx?: ConditionSqlContext): string {
   if (row.op === 'IS_NULL' || row.op === 'IS_NOT_NULL') return '';
   if (row.rightType === 'FIELD') return alias ? `${alias}.${row.right}` : row.right;
   const op = row.op;
   if (op === 'IN' || op === 'NOT_IN') {
-    const parts = (row.right || '').split(',').map((x) => literal(x)).filter(Boolean);
+    const parts = splitTopLevelList(row.right || '').map((x) =>
+      constantExpr(row, unwrapOuterSingleQuotes(x), ctx),
+    );
     return `(${parts.join(', ')})`;
   }
-  if (op === 'BETWEEN' || op === 'NOT_BETWEEN') return `${literal(row.right)} AND ${literal(row.right2 || '')}`;
-  if (op === 'STARTS_WITH') return `'${(row.right || '').replace(/'/g, "''")}%'`;
-  if (op === 'ENDS_WITH') return `'%${(row.right || '').replace(/'/g, "''")}'`;
-  if (op === 'CONTAINS') return `'%${(row.right || '').replace(/'/g, "''")}%'`;
-  return literal(row.right);
+  if (op === 'BETWEEN' || op === 'NOT_BETWEEN') {
+    return `${constantExpr(row, row.right, ctx)} AND ${constantExpr(row, row.right2 || '', ctx)}`;
+  }
+  if (op === 'STARTS_WITH' || op === 'ENDS_WITH' || op === 'CONTAINS') {
+    const raw = row.right || '';
+    if (isRawSqlValue(raw)) return raw.trim();
+    const prefix = op === 'ENDS_WITH' || op === 'CONTAINS' ? '%' : '';
+    const suffix = op === 'STARTS_WITH' || op === 'CONTAINS' ? '%' : '';
+    return `'${prefix}${raw.replace(/'/g, "''")}${suffix}'`;
+  }
+  return constantExpr(row, row.right, ctx);
 }
 
-export function conditionExpr(row: ConditionRow, alias = 'a'): string {
+export function conditionExpr(
+  row: ConditionRow,
+  alias = 'a',
+  ctx?: ConditionSqlContext,
+): string {
   const op = ARITH_OPS[row.op] || row.op;
   const left = row.left ? (alias ? `${alias}.${row.left}` : row.left) : '<field>';
-  const right = rightSide(row, alias);
+  const right = rightSide(row, alias, ctx);
   return `${left} ${op}${right ? ` ${right}` : ''}`;
 }
 
-export function conditionsSql(rows: ConditionRow[], alias = 'a'): string {
+export function conditionsSql(
+  rows: ConditionRow[],
+  alias = 'a',
+  ctx?: ConditionSqlContext,
+): string {
   const valid = (rows || []).filter((r) => r.left);
   if (!valid.length) return '';
   return valid
@@ -931,7 +1153,7 @@ export function conditionsSql(rows: ConditionRow[], alias = 'a'): string {
       const indent = Math.max(0, row.indent || 0);
       const pad = '  '.repeat(indent);
       const prefix = idx === 0 ? '' : `${pad}${row.logic} `;
-      return `${prefix}(${conditionExpr(row, alias)})`;
+      return `${prefix}(${conditionExpr(row, alias, ctx)})`;
     })
     .join('\n');
 }

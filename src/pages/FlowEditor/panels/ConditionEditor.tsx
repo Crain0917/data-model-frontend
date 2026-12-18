@@ -17,6 +17,8 @@ interface Props {
   conditions: ConditionRow[];
   fields: FieldDef[];
   alias?: string;
+  /** 源库方言；Oracle 时 DATE/TIMESTAMP 常量会生成 TO_DATE/TO_TIMESTAMP 预览。 */
+  dialect?: string;
   onChange: (conditions: ConditionRow[]) => void;
   allowRegexp?: boolean;
   emptyText?: string;
@@ -27,6 +29,7 @@ export default function ConditionEditor({
   conditions,
   fields,
   alias = 'a',
+  dialect,
   onChange,
   allowRegexp = true,
   emptyText = '暂无过滤条件，将扫描全部行。',
@@ -189,7 +192,7 @@ export default function ConditionEditor({
 
       {showSql && conditions.length > 0 ? (
         <div className="form-hint mono" style={{ whiteSpace: 'pre-wrap', marginTop: 6 }}>
-          {conditionsSql(conditions, alias)}
+          {conditionsSql(conditions, alias, { dialect, fields })}
         </div>
       ) : null}
     </>

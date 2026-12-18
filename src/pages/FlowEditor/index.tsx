@@ -320,7 +320,17 @@ export default function FlowEditorPage() {
             ? 'RUNNING'
             : (nr.status as 'RUNNING' | 'SUCCESS' | 'FAILED' | 'SKIPPED');
         // 成功节点写入本次执行行数；其余状态清空，避免展示过期条数。
-        setRunStatus(n.id, status, status === 'SUCCESS' ? nr.rows ?? null : null);
+        // 运行中的 source 节点带上已同步/总数，供左上角徽标弹出进度。
+        const progress =
+          status === 'RUNNING' && n.data.kind === 'source'
+            ? { loaded: nr.syncLoaded ?? 0, total: nr.syncTotal ?? null }
+            : null;
+        setRunStatus(
+          n.id,
+          status,
+          status === 'SUCCESS' ? nr.rows ?? null : null,
+          progress,
+        );
       });
     },
     [setRunStatus],
@@ -818,7 +828,7 @@ export default function FlowEditorPage() {
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 18px', borderTop: '1px solid var(--border)', background: 'var(--bg-elevated)', fontSize: 11, color: 'var(--text-tertiary)' }}>
         <CheckCircleFilled style={{ color: 'var(--success)' }} />
-        节点 {displayNodes.length} · 连线 {edges.length} · 画布改动自动保存；节点配置需手动保存
+        节点 {displayNodes.length} · 连线 {edges.length} · 画布改动自动保存；节点配置执行时自动保存
         {dirtyDraftCount ? ` · ${dirtyDraftCount} 个节点配置未保存` : ''}
         <span style={{ marginLeft: 'auto' }}>执行在 Doris 内完成 · Sink 按目标配置写入</span>
       </div>

@@ -630,6 +630,8 @@ export interface FlowNodeData extends Record<string, unknown> {
   runStatus?: 'RUNNING' | 'SUCCESS' | 'FAILED' | 'SKIPPED' | null;
   /** 最近一次成功执行产生的数据条数；仅 SUCCESS 时展示。 */
   runRows?: number | null;
+  /** 执行中 source 节点的同步进度；RUNNING 时写入，其余状态清空。 */
+  runProgress?: { loaded: number; total: number | null } | null;
 }
 
 export type FlowNode = Node<FlowNodeData>;
@@ -696,6 +698,10 @@ export interface NodeRun {
   sqlText?: string | null;
   params?: string | null;
   watermark?: NodeRunWatermark | null;
+  /** 运行中 source 节点已从源库读取的行数；仅 RUNNING 时有值。 */
+  syncLoaded?: number | null;
+  /** 运行中 source 节点待同步总数；统计未完成时为 null。 */
+  syncTotal?: number | null;
 }
 
 export interface FlowRun {

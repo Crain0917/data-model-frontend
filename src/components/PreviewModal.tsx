@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Alert, Button, Collapse, Modal, Space, Spin, Table, Tag } from 'antd';
+import { Alert, Button, Collapse, Modal, Space, Spin, Table, Tag, Tooltip } from 'antd';
 import { CloudServerOutlined, DatabaseOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { ColumnInfo, FlowNode, NodeDataPreview } from '../types';
-import { previewNodeData } from '../api/flow';
+import { previewNodeData, previewNodeTotal } from '../api/flow';
 import { ApiError } from '../api/http';
 import { fieldLabel } from '../utils/fieldLabel';
 
@@ -66,6 +66,10 @@ export default function PreviewModal({
   const [error, setError] = useState<PreviewError | null>(null);
   const [loading, setLoading] = useState(false);
   const [token, setToken] = useState(0);
+  /** 总数单独统计：行数据先展示，total 结果到达后回填。 */
+  const [total, setTotal] = useState<number | null>(null);
+  const [totalLoading, setTotalLoading] = useState(false);
+  const [totalFailed, setTotalFailed] = useState(false);
 
   const load = useCallback(() => setToken((v) => v + 1), []);
 
@@ -75,12 +79,37 @@ export default function PreviewModal({
     setLoading(true);
     setError(null);
     setData(null);
-    previewNodeData(flowId, nodeId, dagJson, limit)
+    setTotal(null);
+    setTotalFailed(false);
+    setTotalLoading(true);
+    // 先只取行数据：大表也能尽快渲染表格，总数另走一路。
+    previewNodeData(flowId, nodeId, dagJson, limit, { includeTotal: false })
       .then((res) => {
-        if (alive) setData(res);
+        if (!alive) return;
+        setData(res);
+        // 大模型预览或响应已带总数时沿用原值，不再单独统计。
+        if (res.source === 'LLM' || typeof res.total === 'number') {
+          setTotal(typeof res.total === 'number' ? res.total : null);
+          setTotalLoading(false);
+          return;
+        }
+        previewNodeTotal(flowId, nodeId, dagJson)
+          .then((value) => {
+            if (!alive) return;
+            setTotal(value);
+            setTotalFailed(value === null);
+            setTotalLoading(false);
+          })
+          .catch(() => {
+            if (!alive) return;
+            setTotal(null);
+            setTotalFailed(true);
+            setTotalLoading(false);
+          });
       })
       .catch((e) => {
         if (!alive) return;
+        setTotalLoading(false);
         const apiError = e as ApiError;
         const detail = (apiError.data || null) as Record<string, unknown> | null;
         setError({
@@ -224,7 +253,19 @@ export default function PreviewModal({
             }}
           >
             <Tag color="geekblue" style={{ margin: 0 }}>
-              数据总数 {formatTotal(data?.total)}
+              数据总数{' '}
+              {totalLoading ? (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <Spin size="small" />
+                  <span>统计中…</span>
+                </span>
+              ) : totalFailed ? (
+                <Tooltip title="总数统计超时或失败">
+                  <span style={{ cursor: 'help' }}>—</span>
+                </Tooltip>
+              ) : (
+                formatTotal(total)
+              )}
             </Tag>
             {sourceMeta ? (
               <Tag color={sourceMeta.color} icon={sourceMeta.icon} style={{ margin: 0 }}>

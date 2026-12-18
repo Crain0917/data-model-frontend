@@ -26,6 +26,7 @@ export default function SourceNode({ id, data, selected }: NodeProps<FlowNode>) 
       <RunBadge
         status={data.runStatus}
         rows={data.runRows}
+        progress={data.runProgress}
         expanded={rowsOpen}
         onToggle={() => setRowsOpen((open) => !open)}
       />

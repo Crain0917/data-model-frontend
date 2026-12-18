@@ -69,6 +69,9 @@ interface RawNodeRun {
   sqlText?: string | null;
   params?: string | null;
   watermark?: RawWatermark | null;
+  /** 运行中 source 节点已读取行数 / 总数；后端仅在 RUNNING 时下发。 */
+  syncLoaded?: number | null;
+  syncTotal?: number | null;
   startTime?: string;
   endTime?: string | null;
 }
@@ -154,6 +157,8 @@ function mapNodeRun(raw: RawNodeRun): NodeRun {
           lastBatchNo: wm.lastBatchNo ?? null,
         }
       : null,
+    syncLoaded: raw.syncLoaded ?? null,
+    syncTotal: raw.syncTotal ?? null,
   };
 }
 
@@ -302,16 +307,45 @@ export async function previewNodeSql(
   return http.post(`/flow/${flowId}/node/${nodeId}/sql`, { dagJson: dagJson ?? null, dialect: 'DORIS' });
 }
 
+export interface PreviewNodeDataOptions {
+  /** false 时后端跳过总数统计、不返回 total，让行数据先返回。 */
+  includeTotal?: boolean;
+  /** 单次请求超时（毫秒），缺省沿用全局 20 秒。 */
+  timeout?: number;
+}
+
 export async function previewNodeData(
   flowId: string,
   nodeId: string,
   dagJson?: unknown,
   limit = 100,
+  options: PreviewNodeDataOptions = {},
 ): Promise<NodeDataPreview> {
   if (USE_MOCK) {
     return flowMock.previewData(flowId, nodeId, limit);
   }
-  return http.post(`/flow/${flowId}/node/${nodeId}/data`, { dagJson: dagJson ?? null, limit });
+  const { includeTotal = true, timeout } = options;
+  return http.post(
+    `/flow/${flowId}/node/${nodeId}/data`,
+    { dagJson: dagJson ?? null, limit, includeTotal },
+    timeout ? { timeout } : undefined,
+  );
+}
+
+/** 大表总数单独统计：可跑很久（后端超时 300 秒），失败时返回 null。 */
+export async function previewNodeTotal(
+  flowId: string,
+  nodeId: string,
+  dagJson?: unknown,
+): Promise<number | null> {
+  if (USE_MOCK) return null;
+  const res = (await http.post(
+    `/flow/${flowId}/node/${nodeId}/preview-total`,
+    { dagJson: dagJson ?? null },
+    { timeout: 310000 },
+  )) as unknown as { total?: number | null } | number | null;
+  const total = typeof res === 'number' ? res : res?.total;
+  return typeof total === 'number' && Number.isFinite(total) ? total : null;
 }
 
 export async function startRun(flowId: string): Promise<string> {

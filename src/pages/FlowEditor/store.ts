@@ -67,7 +67,7 @@ export function dirtyDraftIds(
 
 function persistNodes(nodes: FlowNode[]): FlowNode[] {
   return nodes.map(({ selected, data, ...rest }) => {
-    const { runStatus, runRows, ...persistedData } = data;
+    const { runStatus, runRows, runProgress, ...persistedData } = data;
     return { ...rest, selected: false, data: persistedData };
   }) as FlowNode[];
 }
@@ -195,8 +195,16 @@ interface FlowState {
   /** 路由离开前请求确认；无脏草稿时返回 true 表示可直接跳转。 */
   requestLeave: (path: string) => boolean;
   resolveLeave: (action: 'save' | 'discard' | 'cancel') => Promise<{ go: boolean; error?: string }>;
-  /** rows 省略时：SUCCESS 保留原行数，其余状态清空行数。 */
-  setRunStatus: (id: string, status: FlowNode['data']['runStatus'], rows?: number | null) => void;
+  /**
+   * rows 省略时：SUCCESS 保留原行数，其余状态清空行数。
+   * progress 仅在 RUNNING 时生效，其余状态一律清空 runProgress。
+   */
+  setRunStatus: (
+    id: string,
+    status: FlowNode['data']['runStatus'],
+    rows?: number | null,
+    progress?: { loaded: number; total: number | null } | null,
+  ) => void;
   setSelected: (id: string | null) => void;
   setViewport: (viewport: FlowViewport) => void;
   swapJoinInputs: (nodeId: string) => void;
@@ -222,9 +230,10 @@ export const useFlowStore = create<FlowState>((set, get) => {
     let nodesTouched = false;
     const nextNodes = nodes.map((node) => {
       if (!idSet.has(node.id)) return node;
-      if (node.data.runStatus == null && node.data.runRows == null) return node;
+      if (node.data.runStatus == null && node.data.runRows == null && !node.data.runProgress)
+        return node;
       nodesTouched = true;
-      return { ...node, data: { ...node.data, runStatus: null, runRows: null } };
+      return { ...node, data: { ...node.data, runStatus: null, runRows: null, runProgress: null } };
     });
     const flowId = flow?.id;
     const cache = flowId ? readRunStateCache(flowId) : {};
@@ -293,6 +302,7 @@ export const useFlowStore = create<FlowState>((set, get) => {
             label: displayLabel(n.data.kind, n.data.label),
             runStatus: cachedRun[n.id]?.status || null,
             runRows: cachedRun[n.id]?.rows ?? null,
+            runProgress: null,
           },
         })),
         edges: flow.edges || [],
@@ -670,16 +680,40 @@ export const useFlowStore = create<FlowState>((set, get) => {
     return { go: true };
   },
 
-  setRunStatus: (id, status, rows) => {
+  setRunStatus: (id, status, rows, progress) => {
     const prev = get();
     const current = prev.nodes.find((n) => n.id === id);
     if (!current) return;
     // 显式传入 rows 时以传入值为准；否则 SUCCESS 沿用原行数，其余状态清空。
     const nextRows =
       status === 'SUCCESS' ? (rows === undefined ? current.data.runRows ?? null : rows) : null;
-    if (current.data.runStatus === status && (current.data.runRows ?? null) === nextRows) return;
+    // 进度只在 RUNNING 时保留；轮询每 1.5 秒一次，值没变就不触发渲染。
+    const nextProgress =
+      status === 'RUNNING' && progress
+        ? { loaded: Math.max(0, progress.loaded), total: progress.total ?? null }
+        : null;
+    const prevProgress = current.data.runProgress ?? null;
+    const progressSame = prevProgress === nextProgress
+      ? true
+      : Boolean(
+          prevProgress &&
+            nextProgress &&
+            prevProgress.loaded === nextProgress.loaded &&
+            prevProgress.total === nextProgress.total,
+        );
+    if (
+      current.data.runStatus === status &&
+      (current.data.runRows ?? null) === nextRows &&
+      progressSame
+    )
+      return;
     const nodes = prev.nodes.map((n) =>
-      n.id === id ? { ...n, data: { ...n.data, runStatus: status, runRows: nextRows } } : n,
+      n.id === id
+        ? {
+            ...n,
+            data: { ...n.data, runStatus: status, runRows: nextRows, runProgress: nextProgress },
+          }
+        : n,
     );
     set({ nodes });
     const flowId = prev.flow?.id;

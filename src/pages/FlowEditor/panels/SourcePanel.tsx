@@ -33,6 +33,7 @@ export default function SourcePanel({
   const fields = cfg.fields || [];
   const selectedDataSource = dataSources.find((d) => d.id === cfg.dataSourceId);
   const dialect = selectedDataSource?.type;
+  const isOracle = String(dialect || '').toUpperCase() === 'ORACLE';
   const isSameCluster = selectedDataSource?.sameDorisCluster === true;
   const [tables, setTables] = useState<Array<{ tableName: string }>>([]);
   const [loadingTables, setLoadingTables] = useState(false);
@@ -264,10 +265,16 @@ export default function SourcePanel({
             ? '条件会下推到源库 WHERE，运行时直接查询，不先全量拉取。不配置则查询全表。'
             : '只把满足条件的行同步到 Doris；条件会下推到源库 WHERE，不先全量拉取。不配置则全量导入。'}
         </div>
+        {isOracle ? (
+          <div className="form-hint" style={{ marginBottom: 8 }}>
+            Oracle 的 DATE/TIMESTAMP 条件会自动生成 TO_DATE/TO_TIMESTAMP 以命中索引；已输入函数则原样使用。
+          </div>
+        ) : null}
         <ConditionEditor
           conditions={cfg.filter?.conditions || []}
           fields={cfg.fields || []}
           alias="a"
+          dialect={dialect}
           allowRegexp={false}
           emptyText={isSameCluster ? '未配置过滤条件，运行时查询全表。' : '未配置过滤条件，全量导入。'}
           onChange={(conditions) => patch({ filter: { conditions } })}
